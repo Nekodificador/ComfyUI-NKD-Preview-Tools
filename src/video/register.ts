@@ -9,6 +9,7 @@ import { app as comfyApp } from "../comfyRuntime";
 import { findW, hideWidget, mountDomWidget, setWidgetVisible } from "../domHost";
 import { syncLabelWidgets } from "../labels";
 import { guardWidgetOrder } from "../schemaGuard";
+import { onRelay, relayMatches, relaysUpstream } from "../livePreview";
 import { ensureStyles } from "../timeline/styles";
 import { VideoViewer, type VideoInfo } from "./viewer";
 
@@ -178,8 +179,15 @@ export function registerVideoViewer(): void {
           adopt(message);
         };
 
+        // Live sampling steps from any NKD Live Preview upstream of this viewer. The walk
+        // runs per event, so rewiring the graph needs no bookkeeping.
+        const offRelay = onRelay((feed, st) => {
+          if (relayMatches(feed.key, relaysUpstream(node))) viewer.relayUpdate(feed, st);
+        });
+
         const origRemoved = node.onRemoved;
         node.onRemoved = function (this: any) {
+          offRelay();
           viewer.destroy();
           mounted.release();
           origRemoved?.apply(this, arguments as any);

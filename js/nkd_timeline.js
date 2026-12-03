@@ -1618,6 +1618,12 @@ class TimelineEditor {
      */
     __publicField(this, "audioOnly");
     // ── Interaction ─────────────────────────────────────────────────────────────
+    __publicField(this, "onWheelCapture", (e) => {
+      if (e.target === this.canvas) this.onWheel(e);
+    });
+    __publicField(this, "onMiddleCapture", (e) => {
+      if (e.target === this.canvas && e.button === 1) this.onDown(e);
+    });
     __publicField(this, "onDown", (e) => {
       if (e.button === 1) {
         e.preventDefault();
@@ -1631,12 +1637,12 @@ class TimelineEditor {
           this.requestRender();
         };
         const up = () => {
-          window.removeEventListener("pointermove", move);
-          window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointermove", move, true);
+          window.removeEventListener("pointerup", up, true);
           this.host.commit();
         };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", up);
+        window.addEventListener("pointermove", move, true);
+        window.addEventListener("pointerup", up, true);
         return;
       }
       if (e.button !== 0) return;
@@ -2188,7 +2194,8 @@ class TimelineEditor {
     this.canvas.addEventListener("pointermove", this.onHover);
     this.canvas.addEventListener("pointerleave", this.onLeave);
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
-    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    window.addEventListener("wheel", this.onWheelCapture, { capture: true, passive: false });
+    window.addEventListener("pointerdown", this.onMiddleCapture, true);
     this.pool.onReady = () => this.requestRender();
     this.root.addEventListener("keydown", this.onKey);
     this.root.tabIndex = 0;
@@ -4061,7 +4068,8 @@ class TimelineEditor {
     this.canvas.removeEventListener("pointercancel", this.onUp);
     this.canvas.removeEventListener("pointerleave", this.onLeave);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
-    this.canvas.removeEventListener("wheel", this.onWheel);
+    window.removeEventListener("wheel", this.onWheelCapture, true);
+    window.removeEventListener("pointerdown", this.onMiddleCapture, true);
     this.root.removeEventListener("keydown", this.onKey);
     this.root.remove();
     this.pool.releaseAll();
@@ -4645,14 +4653,14 @@ const el$1 = (tag, cls, parent) => {
 };
 let cache = null;
 let inflight = null;
-const listeners = /* @__PURE__ */ new Set();
+const listeners$1 = /* @__PURE__ */ new Set();
 function onProjectChange(fn) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
+  listeners$1.add(fn);
+  return () => listeners$1.delete(fn);
 }
 function announce(cfg) {
   cache = cfg;
-  for (const fn of listeners) {
+  for (const fn of listeners$1) {
     try {
       fn();
     } catch {
@@ -5143,6 +5151,176 @@ function trackedChip(parent) {
     chips.delete(paint);
   } };
 }
+const feeds = /* @__PURE__ */ new Map();
+const listeners = /* @__PURE__ */ new Set();
+function onRelay(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+function emit(feed, step) {
+  for (const fn of listeners) {
+    try {
+      fn(feed, step);
+    } catch (e) {
+      console.error("[NKD Relay]", e);
+    }
+  }
+}
+api.addEventListener("nkd-live-preview", (e) => {
+  const d = e.detail;
+  if (!(d == null ? void 0 : d.relay)) return;
+  if (Array.isArray(d.sigmas)) {
+    let feed2 = feeds.get(d.relay);
+    if (!feed2 || d.reset || feed2.run !== d.run) {
+      feed2 = {
+        key: d.relay,
+        run: d.run,
+        total: d.total,
+        sigmas: d.sigmas,
+        dbCurve: d.db_curve ?? null,
+        segmentStarts: [],
+        steps: /* @__PURE__ */ new Map(),
+        latest: 0,
+        done: false
+      };
+      feeds.set(d.relay, feed2);
+    } else {
+      feed2.sigmas = d.sigmas;
+      feed2.total = d.total;
+      if (d.db_curve) feed2.dbCurve = d.db_curve;
+      if (d.segment_start > 0) feed2.segmentStarts.push(d.segment_start);
+    }
+    emit(feed2, null);
+    return;
+  }
+  if (typeof d.step !== "number") return;
+  const feed = feeds.get(d.relay);
+  if (!feed || feed.run !== d.run) return;
+  feed.steps.set(d.step, d);
+  feed.latest = d.step;
+  emit(feed, d);
+});
+const finish = () => {
+  for (const f of feeds.values()) if (!f.done) {
+    f.done = true;
+    emit(f, null);
+  }
+};
+api.addEventListener("execution_success", finish);
+api.addEventListener("execution_error", finish);
+api.addEventListener("execution_interrupted", finish);
+function relayMediaUrl(feed, step, kind = "video") {
+  const q = `relay=${encodeURIComponent(feed.key)}&run=${feed.run}&step=${step}&kind=${kind}`;
+  return api.apiURL(`/nkd/live-preview/media?${q}`);
+}
+const isRelay = (n) => (n == null ? void 0 : n.comfyClass) === "NKDLivePreview" || (n == null ? void 0 : n.type) === "NKDLivePreview";
+function relaysInside(n, out, depth = 0) {
+  var _a, _b;
+  for (const inner of ((_a = n == null ? void 0 : n.subgraph) == null ? void 0 : _a.nodes) ?? ((_b = n == null ? void 0 : n.subgraph) == null ? void 0 : _b._nodes) ?? []) {
+    if (isRelay(inner)) out.push(String(inner.id));
+    else if (depth < 4) relaysInside(inner, out, depth + 1);
+  }
+}
+function relaysUpstream(node) {
+  var _a, _b, _c, _d;
+  const graph = (node == null ? void 0 : node.graph) ?? app.graph;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const queue = [node];
+  while (queue.length && seen.size < 400) {
+    const n = queue.shift();
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    if (n !== node && isRelay(n)) out.push(String(n.id));
+    if (n !== node && n.subgraph) relaysInside(n, out);
+    if (n.type === "GetNode") {
+      const name = (_b = (_a = n.widgets) == null ? void 0 : _a[0]) == null ? void 0 : _b.value;
+      const set = (graph._nodes ?? graph.nodes ?? []).find(
+        (s) => {
+          var _a2, _b2;
+          return s.type === "SetNode" && ((_b2 = (_a2 = s.widgets) == null ? void 0 : _a2[0]) == null ? void 0 : _b2.value) === name;
+        }
+      );
+      if (set) queue.push(set);
+    }
+    for (const input of n.inputs ?? []) {
+      if ((input == null ? void 0 : input.link) == null) continue;
+      const link = ((_c = graph.getLink) == null ? void 0 : _c.call(graph, input.link)) ?? ((_d = graph.links) == null ? void 0 : _d[input.link]);
+      const up = link && graph.getNodeById(link.origin_id);
+      if (up && !seen.has(up)) queue.push(up);
+    }
+  }
+  return out;
+}
+function relayMatches(key, ids) {
+  if (!ids.length) return true;
+  return ids.some((id) => key === id || key.endsWith(":" + id));
+}
+const SIGMA = "#d0d0d0", DB = "rgb(120,200,220)", PICK = "#4ab4ff";
+function stepAtX(feed, x, w) {
+  if (feed.total < 1) return null;
+  return Math.max(1, Math.min(feed.total, Math.round(x / Math.max(1, w) * feed.total)));
+}
+function drawSteps(ctx, w, h, feed, picked) {
+  ctx.fillStyle = "#111318";
+  ctx.fillRect(0, 0, w, h);
+  const n = feed.total;
+  if (n < 1) return;
+  const X = (s) => s / n * w;
+  let dMax = 0;
+  for (const st of feed.steps.values()) {
+    if (st.delta != null && (st.step > 1 || feed.steps.size === 1)) dMax = Math.max(dMax, st.delta);
+  }
+  const bw = Math.max(1, w / n - 1);
+  ctx.fillStyle = "rgba(230,126,34,0.55)";
+  for (const st of feed.steps.values()) {
+    if (st.delta == null || dMax <= 0) continue;
+    const bh = Math.min(1, st.delta / dMax) * (h - 4);
+    ctx.fillRect(X(st.step - 1), h - bh, bw, bh);
+  }
+  const s0 = feed.sigmas.find((s) => s > 0) || 1;
+  const line = (vals, color, top) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let pen = false;
+    vals.forEach((v, i) => {
+      if (v == null || !Number.isFinite(v)) {
+        pen = false;
+        return;
+      }
+      const y = h - 2 - Math.min(v, top) / top * (h - 4);
+      if (pen) ctx.lineTo(X(i), y);
+      else ctx.moveTo(X(i), y);
+      pen = true;
+    });
+    ctx.stroke();
+  };
+  line(feed.sigmas, SIGMA, s0);
+  if (feed.dbCurve) {
+    const top = Math.max(1e-6, ...feed.dbCurve.filter((v) => v != null));
+    line(feed.dbCurve, DB, top);
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.25)";
+  for (const s of feed.segmentStarts) ctx.fillRect(Math.round(X(s)), 0, 1, h);
+  ctx.fillStyle = "rgba(74,180,255,0.12)";
+  ctx.fillRect(0, 0, X(feed.latest), h);
+  if (picked != null) {
+    ctx.fillStyle = PICK;
+    ctx.fillRect(Math.round(X(picked - 0.5)) - 1, 0, 2, h);
+  }
+}
+function stepText(feed, st, live) {
+  if (!st) return live ? "LIVE · waiting for step 1" : "no steps";
+  const parts = [`${live ? "LIVE · " : ""}step ${st.step}/${st.total}`];
+  if (st.sigma != null) parts.push(`σ ${st.sigma.toFixed(3)}`);
+  if (st.avg_step_ms != null) {
+    parts.push(`${(st.avg_step_ms / 1e3).toFixed(2)} s/step`);
+    if (live) parts.push(`ETA ${(Math.max(0, st.total - st.step) * st.avg_step_ms / 1e3).toFixed(0)} s`);
+  }
+  parts.push(`+${Math.round(st.preview_ms)} ms ${st.mode}`);
+  return parts.join(" · ");
+}
 function adoptStyles(target) {
   const baseTag = target.createElement("base");
   baseTag.href = document.baseURI;
@@ -5213,6 +5391,12 @@ async function openPopout(root, title, onMoved) {
     isOpen: () => open
   };
 }
+const SOUND_ORDER = ["hover", "always", "muted"];
+const SOUND_UI = {
+  hover: ["pi pi-volume-down", "Sound only while the pointer is over the viewer — click: always on"],
+  always: ["pi pi-volume-up", "Sound always on — click: muted"],
+  muted: ["pi pi-volume-off", "Muted — click: sound only on hover"]
+};
 const COMPARE_ORDER = ["off", "wipe", "difference"];
 const REF_DRIFT_S = 0.25;
 const TRIM_HIT = 7;
@@ -5250,6 +5434,8 @@ class VideoViewer {
     __publicField(this, "playBtn");
     __publicField(this, "loopBtn");
     __publicField(this, "muteBtn");
+    __publicField(this, "sound", "hover");
+    __publicField(this, "hovering", false);
     __publicField(this, "link");
     __publicField(this, "pathLine");
     __publicField(this, "chip");
@@ -5297,6 +5483,20 @@ class VideoViewer {
     __publicField(this, "trimIn", 0);
     __publicField(this, "trimOut", -1);
     __publicField(this, "trimDrag", null);
+    // NKD Live Preview: the steps of the run that is producing (or produced) this render.
+    // In "steps view" the scrub bar becomes the σ/Δ graph and the stage shows a step's
+    // preview; leaving it puts the render back. Nothing here survives a reload: the relay's
+    // bytes live in server memory for the current run only.
+    __publicField(this, "relay", null);
+    __publicField(this, "stepsView", false);
+    __publicField(this, "picked", null);
+    // a step chosen on the graph; null = follow live
+    /** `run:step` on screen. Compared instead of `.src`, which reads back ABSOLUTE while the
+     *  relay URL is relative — so it never matched and every pointermove reloaded the clip. */
+    __publicField(this, "shownStep", "");
+    __publicField(this, "stepsBtn");
+    /** The AV models' sound, decoded per step and played beside the clip. */
+    __publicField(this, "relayAudio");
     /** Called with the `trim` widget's new value, "" when every frame is kept. */
     __publicField(this, "onTrim", null);
     /** Persisted on the node, not in a widget: what the viewer is doing does not change what
@@ -5310,9 +5510,12 @@ class VideoViewer {
     this.video.playsInline = true;
     this.video.preload = "auto";
     this.video.loop = (state == null ? void 0 : state.loop) !== false;
-    this.video.muted = !!(state == null ? void 0 : state.muted);
+    this.sound = (state == null ? void 0 : state.sound) && SOUND_ORDER.includes(state.sound) ? state.sound : (state == null ? void 0 : state.muted) ? "muted" : "hover";
     this.still = el("img", "nkd-vid-el", this.stage);
     this.still.style.display = "none";
+    this.relayAudio = el("audio", "", this.stage);
+    this.relayAudio.loop = true;
+    this.relayAudio.style.display = "none";
     this.refVideo = el("video", "nkd-vid-el nkd-vid-ref", this.stage);
     this.refVideo.playsInline = true;
     this.refVideo.muted = true;
@@ -5330,8 +5533,9 @@ class VideoViewer {
       this.syncButtons();
       this.pushState();
     });
-    this.muteBtn = button(bar, "pi pi-volume-up", "Mute", () => {
-      this.video.muted = !this.video.muted;
+    this.muteBtn = button(bar, "pi pi-volume-down", "Sound", () => {
+      this.sound = SOUND_ORDER[(SOUND_ORDER.indexOf(this.sound) + 1) % SOUND_ORDER.length];
+      this.applySound();
       this.syncButtons();
       this.pushState();
     });
@@ -5363,6 +5567,13 @@ class VideoViewer {
       }
     );
     this.labelsBtn.style.display = "none";
+    this.stepsBtn = button(
+      bar,
+      "pi pi-chart-line",
+      "Sampling steps (NKD Live Preview): the graph shows σ and how much each step changed the image (Δ); click or drag it to see that step. Esc goes back to the render.",
+      () => this.setStepsView(!this.stepsView)
+    );
+    this.stepsBtn.style.display = "none";
     this.link = el("a", "nkd-tl-btn", bar);
     this.link.title = "Save a copy";
     this.link.appendChild(el("i", "pi pi-download"));
@@ -5387,6 +5598,7 @@ class VideoViewer {
         this.pathLine.textContent = was;
       }, 900);
     });
+    this.applySound();
     this.syncButtons();
     if (this.compare !== "off") void this.loadReference();
     else this.applyCompare();
@@ -5395,6 +5607,11 @@ class VideoViewer {
   // ── Source ──────────────────────────────────────────────────────────────────
   setSource(ref, info) {
     var _a;
+    this.stepsView = false;
+    this.shownStep = "";
+    this.picked = null;
+    this.stopRelayAudio();
+    this.syncStepsBtn();
     this.ref = ref;
     this.info = info;
     this.stripKey = "";
@@ -5442,6 +5659,89 @@ class VideoViewer {
     if (this.wired) this.showReference(this.wired);
     else if (this.compare !== "off") void this.loadReference();
     (_a = this.onHeightChange) == null ? void 0 : _a.call(this);
+  }
+  // ── NKD Live Preview ───────────────────────────────────────────────────────
+  /** A relay upstream of this viewer reported: a new run/segment (`st` null) or a step. */
+  relayUpdate(feed, st) {
+    const fresh = this.relay !== feed;
+    this.relay = feed;
+    if (!feed.done && (fresh || st)) {
+      if (!this.stepsView || fresh) {
+        this.stepsView = true;
+        this.picked = null;
+      }
+      if (st && this.picked == null) this.showStep(st);
+    }
+    this.syncStepsBtn();
+    this.draw();
+  }
+  setStepsView(on) {
+    if (!this.relay) return;
+    if (!on) {
+      if (this.ref && this.info) this.setSource(this.ref, this.info);
+      else {
+        this.stepsView = false;
+        this.draw();
+      }
+      return;
+    }
+    this.stepsView = true;
+    const st = this.relay.steps.get(this.picked ?? this.relay.latest);
+    if (st) this.showStep(st);
+    this.syncStepsBtn();
+    this.draw();
+  }
+  syncStepsBtn() {
+    this.stepsBtn.style.display = this.relay ? "" : "none";
+    this.stepsBtn.classList.toggle("on", this.stepsView);
+  }
+  pickStep(step) {
+    if (!this.relay || step == null) return;
+    this.picked = step;
+    const st = this.relay.steps.get(step);
+    if (st) this.showStep(st);
+    this.draw();
+  }
+  showStep(st) {
+    var _a;
+    const feed = this.relay;
+    const id = `${feed.key}:${feed.run}:${st.step}`;
+    if (id === this.shownStep) return;
+    this.shownStep = id;
+    const url = relayMediaUrl(feed, st.step);
+    this.stage.style.aspectRatio = `${st.w} / ${Math.max(1, st.h)}`;
+    this.stage.style.maxWidth = `${Math.round(PREVIEW_MAX_H * st.w / Math.max(1, st.h))}px`;
+    if (st.mime.startsWith("video/")) {
+      this.still.style.display = "none";
+      this.video.style.display = "";
+      this.video.src = url;
+      void this.video.play().catch(() => {
+      });
+    } else {
+      this.video.pause();
+      this.video.style.display = "none";
+      this.still.style.display = "";
+      this.still.src = url;
+    }
+    if (st.audio) {
+      this.relayAudio.src = relayMediaUrl(feed, st.step, "audio");
+      void this.relayAudio.play().catch(() => {
+      });
+    } else this.stopRelayAudio();
+    (_a = this.onHeightChange) == null ? void 0 : _a.call(this);
+  }
+  /** What the sound mode means right now, on both the render and the relay's step audio. */
+  applySound() {
+    const muted = this.sound === "muted" || this.sound === "hover" && !this.hovering;
+    this.video.muted = muted;
+    this.relayAudio.muted = muted;
+  }
+  stopRelayAudio() {
+    var _a;
+    if (!((_a = this.relayAudio) == null ? void 0 : _a.src)) return;
+    this.relayAudio.pause();
+    this.relayAudio.removeAttribute("src");
+    this.relayAudio.load();
   }
   // ── Compare ─────────────────────────────────────────────────────────────────
   /** Point the "before" layer at a file. */
@@ -5774,15 +6074,23 @@ class VideoViewer {
     var _a;
     (_a = this.onState) == null ? void 0 : _a.call(this, {
       loop: this.video.loop,
-      muted: this.video.muted,
+      sound: this.sound,
       compare: this.compare,
       wipe: this.wipe,
       labels: this.showLabels
     });
   }
   wire() {
+    this.root.addEventListener("pointerenter", () => {
+      this.hovering = true;
+      this.applySound();
+    });
+    this.root.addEventListener("pointerleave", () => {
+      this.hovering = false;
+      this.applySound();
+    });
     const keepInRange = () => {
-      if (!this.trimmable || this.video.paused) return;
+      if (this.stepsView || !this.trimmable || this.video.paused) return;
       const [a, b] = this.range;
       if (a === 0 && b === this.lastFrame) return;
       const f = Math.floor(this.video.currentTime * this.fps + 1e-4);
@@ -5852,7 +6160,17 @@ class VideoViewer {
       this.seekFrame(frameAt(e));
       this.draw();
     };
+    const stepAt = (e) => {
+      const r = this.scrub.getBoundingClientRect();
+      return stepAtX(this.relay, e.clientX - r.left, r.width);
+    };
     this.scrub.addEventListener("pointerdown", (e) => {
+      if (this.stepsView && this.relay) {
+        this.dragging = true;
+        this.scrub.setPointerCapture(e.pointerId);
+        this.pickStep(stepAt(e));
+        return;
+      }
       if (!this.playable) return;
       this.trimDrag = bracketAt(e);
       this.dragging = !this.trimDrag;
@@ -5862,7 +6180,9 @@ class VideoViewer {
       else at(e);
     });
     this.scrub.addEventListener("pointermove", (e) => {
-      if (this.trimDrag) moveBracket(e);
+      if (this.stepsView && this.relay) {
+        if (this.dragging) this.pickStep(stepAt(e));
+      } else if (this.trimDrag) moveBracket(e);
       else if (this.dragging) at(e);
       else this.scrub.style.cursor = bracketAt(e) ? "ew-resize" : "";
     });
@@ -5921,6 +6241,20 @@ class VideoViewer {
         handled();
         return;
       }
+      if (this.stepsView && this.relay) {
+        if (k === "escape") {
+          this.setStepsView(false);
+          handled();
+          return;
+        }
+        if (k === "arrowleft" || k === "arrowright") {
+          const from = this.picked ?? this.relay.latest;
+          const to = Math.max(1, Math.min(this.relay.latest, from + (k === "arrowright" ? 1 : -1)));
+          this.pickStep(to);
+          handled();
+          return;
+        }
+      }
       if (k === "c") {
         this.cycleCompare();
         handled();
@@ -5973,8 +6307,10 @@ class VideoViewer {
     const icon = this.playBtn.firstElementChild;
     icon.className = this.video.paused ? "pi pi-play" : "pi pi-pause";
     this.loopBtn.classList.toggle("on", this.video.loop);
-    this.muteBtn.firstElementChild.className = this.video.muted ? "pi pi-volume-off" : "pi pi-volume-up";
-    this.muteBtn.classList.toggle("on", this.video.muted);
+    const [icon2, tip] = SOUND_UI[this.sound];
+    this.muteBtn.firstElementChild.className = icon2;
+    this.muteBtn.title = tip;
+    this.muteBtn.classList.toggle("on", this.sound !== "always");
   }
   // ── Scrub bar ───────────────────────────────────────────────────────────────
   /** Height the widget needs, so the node can wrap around it before anything is measured. */
@@ -6063,6 +6399,14 @@ class VideoViewer {
     ctx.clearRect(0, 0, w, SCRUB_H);
     ctx.fillStyle = "#111318";
     ctx.fillRect(0, 0, w, SCRUB_H);
+    if (this.stepsView && this.relay) {
+      const feed = this.relay;
+      const shownStep = this.picked ?? feed.latest;
+      drawSteps(ctx, w, SCRUB_H, feed, shownStep || null);
+      const live = !feed.done && this.picked == null;
+      this.status.textContent = stepText(feed, feed.steps.get(shownStep), live) + (this.ref && feed.done ? " · Esc: back to the render" : "");
+      return;
+    }
     const info = this.info;
     if (!info) {
       this.status.textContent = "no video yet";
@@ -6097,6 +6441,7 @@ class VideoViewer {
     this.chip.destroy();
     this.labelsChip.destroy();
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.stopRelayAudio();
     this.video.removeAttribute("src");
     this.video.load();
   }
@@ -6220,8 +6565,12 @@ function registerVideoViewer() {
           origExecuted == null ? void 0 : origExecuted.apply(this, arguments);
           adopt(message);
         };
+        const offRelay = onRelay((feed, st) => {
+          if (relayMatches(feed.key, relaysUpstream(node))) viewer.relayUpdate(feed, st);
+        });
         const origRemoved = node.onRemoved;
         node.onRemoved = function() {
+          offRelay();
           viewer.destroy();
           mounted.release();
           origRemoved == null ? void 0 : origRemoved.apply(this, arguments);
@@ -6903,7 +7252,8 @@ function makeHost(node, state, pool, audioOnly = false) {
     applyStrips(tensors, onReady) {
       let changed = false;
       for (const [slot, t] of Object.entries(tensors ?? {})) {
-        if (!(t == null ? void 0 : t.filename) || !(t.tiles > 0)) continue;
+        const isAudio = (t == null ? void 0 : t.kind) === "audio";
+        if (!(t == null ? void 0 : t.filename) || !(isAudio || t.tiles > 0)) continue;
         const prev = strips.get(slot);
         if ((prev == null ? void 0 : prev.ref.filename) === t.filename) continue;
         if (prev) pool().forget(prev.ref);
@@ -6912,6 +7262,12 @@ function makeHost(node, state, pool, audioOnly = false) {
           subfolder: t.subfolder ?? "",
           type: t.type ?? "temp"
         };
+        if (isAudio) {
+          strips.set(slot, { ref, info: null, label: `${slot} · computed` });
+          ensureAudio(ref, onReady);
+          changed = true;
+          continue;
+        }
         const info = {
           fps: t.fps,
           frame_count: t.frame_count,
@@ -7188,6 +7544,7 @@ function registerTimelineNode(v) {
             editor.retightenToSources();
             editor.requestRender();
           });
+          if (gotStrips) syncSlots();
           const gotSize = host.applyMeta(d);
           if (!gotStrips && !gotSize) return;
           if (gotSize) resizeToContent();
@@ -7287,9 +7644,14 @@ export {
   guardWidgetOrder,
   loadConfig,
   mountDomWidget,
+  onRelay,
   projectChip,
   radiusFor,
+  relayMatches,
+  relayMediaUrl,
+  relaysUpstream,
   saveToProject,
   shareCopy,
-  stepSize
+  stepSize,
+  stepText
 };

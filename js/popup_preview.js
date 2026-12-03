@@ -7,7 +7,7 @@ import { api } from "../../scripts/api.js";
 import {
     config as nkdConfig, ensureStyles, loadConfig, mountDomWidget, projectChip,
     saveToProject, shareCopy, BrushLayer, adjustBrush, radiusFor, stepSize, findAlign, alignBox,
-    guardWidgetOrder,
+    guardWidgetOrder, onRelay, relayMatches, relaysUpstream, relayMediaUrl, stepText,
 } from "./nkd_timeline.js";
 
 const NODE_TYPE = "NKDPopupPreviewNode";
@@ -1151,8 +1151,9 @@ function createViewerDOM(opts = {}) {
         srcRing.style.left = x + "px"; srcRing.style.top = y + "px";
         srcRing.style.width = srcRing.style.height = d + "px";
     }
-    // Live TAESD frames are small data: URLs; cloning from one would bake in a blurry thumbnail.
-    const liveFrame = () => img.src.startsWith("data:");
+    // Live TAESD frames are small data: URLs (and relay frames come from /nkd/live-preview/media);
+    // cloning from one would bake in a blurry thumbnail.
+    const liveFrame = () => img.src.startsWith("data:") || img.src.includes("/nkd/live-preview/media");
     function fitClone() {
         const L = layers.clone, nw = img.naturalWidth, nh = img.naturalHeight;
         if (L.width !== nw || L.height !== nh) L.resize(nw, nh, false);
@@ -2225,7 +2226,8 @@ class PopupWin {
     }
 
     _setLiveFrame(dataUrl) {
-        // A self-contained data: URL: works in any window (no per-realm blob partitioning).
+        // A self-contained data: URL, or a same-origin server URL (relay): both work in any
+        // window, unlike blob: URLs, which are partitioned per realm.
         const img = this._container?.querySelector(".nkd-pv-vimg");
         if (!img) return;
         img.src = dataUrl;
@@ -2680,7 +2682,7 @@ app.registerExtension({
         api.addEventListener("progress", ({ detail }) => {
             if (!detail?.max) return;
             for (const p of popups.values())
-                if (p._liveState === "live") p._live("live", `LIVE · ${detail.value}/${detail.max}`);
+                if (p._liveState === "live" && !p._relayLive) p._live("live", `LIVE · ${detail.value}/${detail.max}`);
         });
         const flagCancelled = () => {
             for (const p of popups.values()) if (p._liveState === "live") p._live("cancelled");
@@ -2691,7 +2693,22 @@ app.registerExtension({
         // A reference node may finish after the preview node in the same run, so
         // also refresh references once the whole prompt completes.
         api.addEventListener("execution_start", () => {
-            for (const p of popups.values()) p._runDone = false;
+            for (const p of popups.values()) { p._runDone = false; p._relayLive = false; }
+        });
+
+        // NKD Live Preview upstream: its server-rendered steps replace the core preview
+        // (which the relay suppresses by default). Stills and animated WebP only — an mp4
+        // clip is the Video Viewer's job, an <img> cannot play it.
+        onRelay((feed, st) => {
+            if (!st || feed.done || !st.mime.startsWith("image/")) return;
+            for (const popup of popups.values()) {
+                if (!popup._isOpen() || popup._runDone) continue;
+                const node = app.graph?.getNodeById(Number(popup.nodeId));
+                if (!node || !relayMatches(feed.key, relaysUpstream(node))) continue;
+                popup._relayLive = true;
+                popup._setLiveFrame(relayMediaUrl(feed, st.step));
+                popup._live("live", stepText(feed, st, true));
+            }
         });
         api.addEventListener("execution_success", () => {
             for (const p of popups.values()) {
@@ -2778,7 +2795,7 @@ app.registerExtension({
                         // whose frame this is, so show it nowhere rather than everywhere.
                         if (!sampler && openCount > 1) continue;
                     }
-                    if (popup._runDone) continue;
+                    if (popup._runDone || popup._relayLive) continue;
                     popup._setLiveFrame(dataUrl);
                 }
             });

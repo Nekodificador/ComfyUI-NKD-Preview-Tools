@@ -19,6 +19,7 @@ from . import nkd_projects, nkd_video  # noqa: E402
 from .nkd_audio_timeline import NKDAudioTimeline  # noqa: E402
 from .nkd_timeline import NKDFreezeFrames, NKDTimeline  # noqa: E402
 from .nkd_video import NKDVideoViewer  # noqa: E402
+from .nkd_live_preview import NKDLivePreview, NKDLivePreviewFrames  # noqa: E402
 
 
 # The workflow's active reference slots ("wireless" compare sources): one IMAGE, one MASK
@@ -502,7 +503,8 @@ class NKDExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
         return [NKDPopupPreviewNode, NKDReferenceImage, NKDTimeline,
-                NKDAudioTimeline, NKDFreezeFrames, NKDVideoViewer]
+                NKDAudioTimeline, NKDFreezeFrames, NKDVideoViewer,
+                NKDLivePreview, NKDLivePreviewFrames]
 
 async def comfy_entrypoint() -> NKDExtension:
     return NKDExtension()

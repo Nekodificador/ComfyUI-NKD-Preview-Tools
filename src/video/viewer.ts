@@ -16,8 +16,18 @@ import { type MediaRef, ensureThumbnails, thumbnailAt, viewUrl } from "../timeli
 import { type Popout, openPopout } from "./popout";
 import { projectChip, shareCopy } from "../projects";
 import { trackedChip } from "../labels";
+import { type RelayFeed, type RelayStep, drawSteps, relayMediaUrl, stepAtX, stepText } from "../livePreview";
 
 export type CompareMode = "off" | "wipe" | "difference";
+/** always: sound on. hover: only while the pointer is over the viewer (the default — a
+ *  graph with several looping viewers would otherwise talk over itself). muted: never. */
+export type SoundMode = "always" | "hover" | "muted";
+const SOUND_ORDER: SoundMode[] = ["hover", "always", "muted"];
+const SOUND_UI: Record<SoundMode, [string, string]> = {
+  hover: ["pi pi-volume-down", "Sound only while the pointer is over the viewer — click: always on"],
+  always: ["pi pi-volume-up", "Sound always on — click: muted"],
+  muted: ["pi pi-volume-off", "Muted — click: sound only on hover"],
+};
 const COMPARE_ORDER: CompareMode[] = ["off", "wipe", "difference"];
 
 /**
@@ -110,6 +120,8 @@ export class VideoViewer {
   private readonly playBtn: HTMLButtonElement;
   private readonly loopBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
+  private sound: SoundMode = "hover";
+  private hovering = false;
   private readonly link: HTMLAnchorElement;
   private readonly pathLine: HTMLElement;
   private readonly chip: { el: HTMLElement; destroy: () => void };
@@ -154,15 +166,29 @@ export class VideoViewer {
   private trimIn = 0;
   private trimOut = -1;
   private trimDrag: "in" | "out" | null = null;
+
+  // NKD Live Preview: the steps of the run that is producing (or produced) this render.
+  // In "steps view" the scrub bar becomes the σ/Δ graph and the stage shows a step's
+  // preview; leaving it puts the render back. Nothing here survives a reload: the relay's
+  // bytes live in server memory for the current run only.
+  private relay: RelayFeed | null = null;
+  private stepsView = false;
+  private picked: number | null = null;      // a step chosen on the graph; null = follow live
+  /** `run:step` on screen. Compared instead of `.src`, which reads back ABSOLUTE while the
+   *  relay URL is relative — so it never matched and every pointermove reloaded the clip. */
+  private shownStep = "";
+  private readonly stepsBtn: HTMLButtonElement;
+  /** The AV models' sound, decoded per step and played beside the clip. */
+  private readonly relayAudio: HTMLAudioElement;
   /** Called with the `trim` widget's new value, "" when every frame is kept. */
   onTrim: ((value: string) => void) | null = null;
   /** Persisted on the node, not in a widget: what the viewer is doing does not change what
    *  the graph produces, and an input would re-encode the video on every toggle. */
-  onState: ((s: { loop: boolean; muted: boolean; compare: CompareMode;
+  onState: ((s: { loop: boolean; sound: SoundMode; compare: CompareMode;
                   wipe: number; labels?: boolean }) => void) | null = null;
   onHeightChange: (() => void) | null = null;
 
-  constructor(state?: { loop?: boolean; muted?: boolean; compare?: CompareMode;
+  constructor(state?: { loop?: boolean; muted?: boolean; sound?: SoundMode; compare?: CompareMode;
                         wipe?: number; labels?: boolean }) {
     this.root = el("div", "nkd-tl nkd-vid");
     this.root.tabIndex = 0;                    // keys only while the viewer has focus
@@ -172,9 +198,14 @@ export class VideoViewer {
     this.video.playsInline = true;
     this.video.preload = "auto";
     this.video.loop = state?.loop !== false;   // a preview loops by default
-    this.video.muted = !!state?.muted;
+    // `muted` is the old boolean state: a viewer saved muted stays muted.
+    this.sound = state?.sound && SOUND_ORDER.includes(state.sound) ? state.sound
+      : state?.muted ? "muted" : "hover";
     this.still = el("img", "nkd-vid-el", this.stage);
     this.still.style.display = "none";
+    this.relayAudio = el("audio", "", this.stage);
+    this.relayAudio.loop = true;
+    this.relayAudio.style.display = "none";
 
     // The reference sits ON TOP and is clipped back, so the wipe reads left-to-right as
     // before → after, which is the way every A/B slider in the world works.
@@ -197,8 +228,9 @@ export class VideoViewer {
       this.syncButtons();
       this.pushState();
     });
-    this.muteBtn = button(bar, "pi pi-volume-up", "Mute", () => {
-      this.video.muted = !this.video.muted;
+    this.muteBtn = button(bar, "pi pi-volume-down", "Sound", () => {
+      this.sound = SOUND_ORDER[(SOUND_ORDER.indexOf(this.sound) + 1) % SOUND_ORDER.length];
+      this.applySound();
       this.syncButtons();
       this.pushState();
     });
@@ -220,6 +252,11 @@ export class VideoViewer {
         if (this.ref && this.info) this.setSource(this.ref, this.info);
       });
     this.labelsBtn.style.display = "none";   // only drawn once a labeled copy exists
+    this.stepsBtn = button(bar, "pi pi-chart-line",
+      "Sampling steps (NKD Live Preview): the graph shows σ and how much each step changed " +
+      "the image (Δ); click or drag it to see that step. Esc goes back to the render.",
+      () => this.setStepsView(!this.stepsView));
+    this.stepsBtn.style.display = "none";    // only once a relay upstream has reported
     // A real <a download>: no fetch, no blob, and the browser's own save dialog.
     this.link = el("a", "nkd-tl-btn", bar);
     this.link.title = "Save a copy";
@@ -245,6 +282,7 @@ export class VideoViewer {
       window.setTimeout(() => { this.pathLine.textContent = was; }, 900);
     });
 
+    this.applySound();
     this.syncButtons();
     // A compare mode restored from the workflow has to re-fetch the reference: the slot
     // lives on the server and survives nothing but the session.
@@ -256,6 +294,12 @@ export class VideoViewer {
   // ── Source ──────────────────────────────────────────────────────────────────
 
   setSource(ref: MediaRef, info: VideoInfo): void {
+    // The render arrived (or is being put back): the steps' preview gives way to it.
+    this.stepsView = false;
+    this.shownStep = "";
+    this.picked = null;
+    this.stopRelayAudio();
+    this.syncStepsBtn();
     this.ref = ref;
     this.info = info;
     this.stripKey = "";                 // a new source invalidates the cached filmstrip
@@ -317,6 +361,92 @@ export class VideoViewer {
     if (this.wired) this.showReference(this.wired);
     else if (this.compare !== "off") void this.loadReference();
     this.onHeightChange?.();
+  }
+
+  // ── NKD Live Preview ───────────────────────────────────────────────────────
+
+  /** A relay upstream of this viewer reported: a new run/segment (`st` null) or a step. */
+  relayUpdate(feed: RelayFeed, st: RelayStep | null): void {
+    const fresh = this.relay !== feed;
+    this.relay = feed;
+    if (!feed.done && (fresh || st)) {
+      // A run in flight takes over the viewer — that is the whole point of the relay. A step
+      // picked on the previous run means nothing on this one.
+      if (!this.stepsView || fresh) { this.stepsView = true; this.picked = null; }
+      if (st && this.picked == null) this.showStep(st);
+    }
+    this.syncStepsBtn();
+    this.draw();
+  }
+
+  private setStepsView(on: boolean): void {
+    if (!this.relay) return;
+    if (!on) {
+      if (this.ref && this.info) this.setSource(this.ref, this.info);
+      else { this.stepsView = false; this.draw(); }
+      return;
+    }
+    this.stepsView = true;
+    const st = this.relay.steps.get(this.picked ?? this.relay.latest);
+    if (st) this.showStep(st);
+    this.syncStepsBtn();
+    this.draw();
+  }
+
+  private syncStepsBtn(): void {
+    this.stepsBtn.style.display = this.relay ? "" : "none";
+    this.stepsBtn.classList.toggle("on", this.stepsView);
+  }
+
+  private pickStep(step: number | null): void {
+    if (!this.relay || step == null) return;
+    this.picked = step;
+    const st = this.relay.steps.get(step);
+    if (st) this.showStep(st);
+    this.draw();
+  }
+
+  private showStep(st: RelayStep): void {
+    const feed = this.relay!;
+    const id = `${feed.key}:${feed.run}:${st.step}`;
+    if (id === this.shownStep) return;
+    this.shownStep = id;
+    const url = relayMediaUrl(feed, st.step);
+    this.stage.style.aspectRatio = `${st.w} / ${Math.max(1, st.h)}`;
+    this.stage.style.maxWidth = `${Math.round(PREVIEW_MAX_H * st.w / Math.max(1, st.h))}px`;
+    if (st.mime.startsWith("video/")) {
+      this.still.style.display = "none";
+      this.video.style.display = "";
+      this.video.src = url;
+      void this.video.play().catch(() => { /* autoplay refused: the play button works */ });
+    } else {
+      // JPEG still or animated WebP: an <img> plays the WebP by itself.
+      this.video.pause();
+      this.video.style.display = "none";
+      this.still.style.display = "";
+      this.still.src = url;
+    }
+    // ponytail: the sound loops beside the clip, started together, not frame-locked —
+    // close enough to judge a step; a shared clock if anyone needs lip-sync here.
+    if (st.audio) {
+      this.relayAudio.src = relayMediaUrl(feed, st.step, "audio");
+      void this.relayAudio.play().catch(() => {});
+    } else this.stopRelayAudio();
+    this.onHeightChange?.();
+  }
+
+  /** What the sound mode means right now, on both the render and the relay's step audio. */
+  private applySound(): void {
+    const muted = this.sound === "muted" || (this.sound === "hover" && !this.hovering);
+    this.video.muted = muted;
+    this.relayAudio.muted = muted;
+  }
+
+  private stopRelayAudio(): void {
+    if (!this.relayAudio?.src) return;
+    this.relayAudio.pause();
+    this.relayAudio.removeAttribute("src");
+    this.relayAudio.load();
   }
 
   // ── Compare ─────────────────────────────────────────────────────────────────
@@ -662,16 +792,20 @@ export class VideoViewer {
 
   private pushState(): void {
     this.onState?.({
-      loop: this.video.loop, muted: this.video.muted,
+      loop: this.video.loop, sound: this.sound,
       compare: this.compare, wipe: this.wipe, labels: this.showLabels,
     });
   }
 
   private wire(): void {
+    // Pointer, not focus: hovering is the whole gesture, nothing to click first.
+    this.root.addEventListener("pointerenter", () => { this.hovering = true; this.applySound(); });
+    this.root.addEventListener("pointerleave", () => { this.hovering = false; this.applySound(); });
+
     // While a trim is set, playback stays inside it and loops there, so what you watch is
     // what gets saved.
     const keepInRange = () => {
-      if (!this.trimmable || this.video.paused) return;
+      if (this.stepsView || !this.trimmable || this.video.paused) return;
       const [a, b] = this.range;
       if (a === 0 && b === this.lastFrame) return;
       const f = Math.floor(this.video.currentTime * this.fps + 1e-4);
@@ -738,7 +872,18 @@ export class VideoViewer {
       this.seekFrame(frameAt(e));
       this.draw();
     };
+    // In steps view the bar is the σ/Δ graph: pressing or dragging picks a step.
+    const stepAt = (e: PointerEvent) => {
+      const r = this.scrub.getBoundingClientRect();
+      return stepAtX(this.relay!, e.clientX - r.left, r.width);
+    };
     this.scrub.addEventListener("pointerdown", (e) => {
+      if (this.stepsView && this.relay) {
+        this.dragging = true;
+        this.scrub.setPointerCapture(e.pointerId);
+        this.pickStep(stepAt(e));
+        return;
+      }
       if (!this.playable) return;
       this.trimDrag = bracketAt(e);
       this.dragging = !this.trimDrag;
@@ -747,7 +892,8 @@ export class VideoViewer {
       if (this.trimDrag) moveBracket(e); else at(e);
     });
     this.scrub.addEventListener("pointermove", (e) => {
-      if (this.trimDrag) moveBracket(e);
+      if (this.stepsView && this.relay) { if (this.dragging) this.pickStep(stepAt(e)); }
+      else if (this.trimDrag) moveBracket(e);
       else if (this.dragging) at(e);
       else this.scrub.style.cursor = bracketAt(e) ? "ew-resize" : "";
     });
@@ -809,6 +955,16 @@ export class VideoViewer {
         handled();
         return;
       }
+      if (this.stepsView && this.relay) {
+        if (k === "escape") { this.setStepsView(false); handled(); return; }
+        if (k === "arrowleft" || k === "arrowright") {
+          const from = this.picked ?? this.relay.latest;
+          const to = Math.max(1, Math.min(this.relay.latest, from + (k === "arrowright" ? 1 : -1)));
+          this.pickStep(to);
+          handled();
+          return;
+        }
+      }
       if (k === "c") { this.cycleCompare(); handled(); return; }
       if (k === "f") { this.toggleFullscreen(); handled(); return; }
       if (k === " ") { this.toggle(); handled(); }
@@ -846,9 +1002,10 @@ export class VideoViewer {
     const icon = this.playBtn.firstElementChild as HTMLElement;
     icon.className = this.video.paused ? "pi pi-play" : "pi pi-pause";
     this.loopBtn.classList.toggle("on", this.video.loop);
-    (this.muteBtn.firstElementChild as HTMLElement).className =
-      this.video.muted ? "pi pi-volume-off" : "pi pi-volume-up";
-    this.muteBtn.classList.toggle("on", this.video.muted);
+    const [icon2, tip] = SOUND_UI[this.sound];
+    (this.muteBtn.firstElementChild as HTMLElement).className = icon2;
+    this.muteBtn.title = tip;
+    this.muteBtn.classList.toggle("on", this.sound !== "always");
   }
 
   // ── Scrub bar ───────────────────────────────────────────────────────────────
@@ -942,6 +1099,16 @@ export class VideoViewer {
     ctx.fillStyle = "#111318";
     ctx.fillRect(0, 0, w, SCRUB_H);
 
+    if (this.stepsView && this.relay) {
+      const feed = this.relay;
+      const shownStep = this.picked ?? feed.latest;
+      drawSteps(ctx, w, SCRUB_H, feed, shownStep || null);
+      const live = !feed.done && this.picked == null;
+      this.status.textContent = stepText(feed, feed.steps.get(shownStep), live)
+        + (this.ref && feed.done ? " · Esc: back to the render" : "");
+      return;
+    }
+
     const info = this.info;
     if (!info) { this.status.textContent = "no video yet"; return; }
 
@@ -983,6 +1150,7 @@ export class VideoViewer {
     this.chip.destroy();
     this.labelsChip.destroy();
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.stopRelayAudio();
     this.video.removeAttribute("src");
     this.video.load();
   }

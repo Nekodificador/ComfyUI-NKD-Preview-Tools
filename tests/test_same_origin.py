@@ -34,6 +34,7 @@ from server import PromptServer as _PromptServer  # noqa: E402
 if getattr(_PromptServer, "instance", None) is None:
     class _StubServer:
         routes = _web.RouteTableDef()
+        def add_on_prompt_handler(self, fn): pass
     _PromptServer.instance = _StubServer()
 
 nodes = importlib.import_module(f"{_PKG_NAME}.nodes")

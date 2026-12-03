@@ -918,3 +918,5 @@ export { mountDomWidget } from "./domHost";
 export { BrushLayer, adjustBrush, radiusFor, stepSize } from "./brush";
 export { findAlign, alignBox } from "./align";
 export { guardWidgetOrder } from "./schemaGuard";
+// NKD Live Preview feed, for the hand-written popup viewer.
+export { onRelay, relayMatches, relaysUpstream, relayMediaUrl, stepText } from "./livePreview";

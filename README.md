@@ -10,6 +10,7 @@ Preview tools for [ComfyUI](https://github.com/comfyanonymous/ComfyUI):
 - **NKD Video Viewer / Saver** — save your video in the format you need and watch it in a player you can actually scrub, loop and compare against a previous take.
 - **NKD Freeze Frames** — pull individual frames out of a batch as stills, one per socket.
 - **NKD Reference** — set the image, mask or video the other nodes compare against.
+- **NKD Live Preview** — live sampling previews made on the server: VAE/TAE on the steps you pick, animated clips for video models and the sound of AV models, shown by the Popup Preview and the Video Viewer.
 
 
 https://github.com/user-attachments/assets/e52f40df-36a2-4027-8f7b-1e987ed2615f
@@ -33,6 +34,7 @@ viewing from now on.
 | [😺NKD Video Viewer / Saver](docs/video-viewer.md) | Save your video in the format you need and watch it in a player you can scrub, loop and compare. |
 | [😺NKD Freeze Frames](docs/freeze-frames.md) | Pull individual frames out of a batch as stills, one per socket. |
 | [😺NKD Reference](docs/reference.md) | Sets the image, mask or video that the other nodes compare against. |
+| [😺NKD Live Preview](docs/live-preview.md) | Live sampling previews on the server, with clips and sound for video models, shown by the viewers above. |
 
 ---
 
