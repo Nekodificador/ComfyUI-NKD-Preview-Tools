@@ -25,13 +25,13 @@ from comfy_api.latest import io
 # real, and the tests are the only place the mixing arithmetic gets exercised at all.
 try:
     from .nkd_timeline import (
-        audio_env, classify, mix_audio, muted_rows, parse_timeline, rows_to_ranges,
-        timeline_span,
+        _push_meta, audio_env, audio_previews, classify, mix_audio, muted_rows,
+        parse_timeline, rows_to_ranges, timeline_span,
     )
 except ImportError:                                             # pragma: no cover
     from nkd_timeline import (                                  # type: ignore[no-redef]
-        audio_env, classify, mix_audio, muted_rows, parse_timeline, rows_to_ranges,
-        timeline_span,
+        _push_meta, audio_env, audio_previews, classify, mix_audio, muted_rows,
+        parse_timeline, rows_to_ranges, timeline_span,
     )
 
 
@@ -289,6 +289,9 @@ class NKDAudioTimeline(io.ComfyNode):
             if b > a:
                 heard[a:b] = 1.0
         rows = torch.maximum(muted_rows([tl["audio"]], sf, count), 1.0 - heard)
+        # The editor cannot measure a computed AUDIO (no file), so hand it what arrived.
+        node_id = getattr(getattr(cls, "hidden", None), "unique_id", None)
+        _push_meta(node_id, {"tensors": audio_previews(sources, node_id)})
         return io.NodeOutput(audio, rows_to_ranges(rows, fps), count / fps, count, fps)
 
 

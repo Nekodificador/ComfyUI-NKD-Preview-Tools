@@ -836,6 +836,25 @@ def test_tensor_strips_describe_the_tensor_not_the_upstream_file():
     assert tensor_strips(sources, None, 24.0) == {}
 
 
+def test_audio_previews_hand_the_editor_a_computed_sound():
+    """An AUDIO from another node (a Timeline's own output) has no file, so the editor
+    never placed it. The WAV it gets instead must decode back to the same sound."""
+    import wave
+
+    import folder_paths
+    from nkd_timeline import audio_previews
+
+    wf = torch.stack([torch.linspace(-1, 1, 480), torch.zeros(480)])[None]   # [1,2,N]
+    out = audio_previews({"media_0": {"waveform": wf, "sample_rate": 48000}}, "7")
+    a = out["media_0"]
+    assert a["kind"] == "audio" and a["type"] == "temp" and a["duration"] == 0.01
+    with wave.open(os.path.join(folder_paths.get_temp_directory(), a["filename"])) as f:
+        assert (f.getnchannels(), f.getframerate(), f.getnframes()) == (2, 48000, 480)
+        pcm = np.frombuffer(f.readframes(480), dtype=np.int16).reshape(480, 2)
+    assert pcm[0, 0] == -32767 and pcm[-1, 0] == 32767 and not pcm[:, 1].any()
+    assert audio_previews({"media_0": {"waveform": wf, "sample_rate": 48000}}, None) == {}
+
+
 
 from json import dumps as _dumps
 

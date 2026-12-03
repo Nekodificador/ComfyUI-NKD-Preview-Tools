@@ -990,6 +990,56 @@ def tensor_strips(sources: dict, node_id: Any, fps: float) -> dict:
     return out
 
 
+def write_audio_preview(slot: str, audio: Mapping, node_id: Any) -> Optional[dict]:
+    """The sound wired into one slot, as a 16-bit WAV in temp/ the editor can decode.
+
+    An AUDIO that comes out of another node (a Timeline's own `audio`, a TTS, a trim) has
+    no file the browser can fetch, so the editor had nothing to measure and the clip was
+    never placed at all - however many times the node ran. Same trick as the contact
+    sheets: write what arrived, push its name, let `/view` serve it.
+    """
+    global _strip_seq
+    import wave
+
+    wf = audio["waveform"]
+    sr = int(audio["sample_rate"])
+    if wf is None or wf.shape[-1] == 0 or sr <= 0:
+        return None
+    pcm = (wf[0].float().clamp(-1.0, 1.0) * 32767.0).round().to(torch.int16)  # [C, N]
+    channels = int(pcm.shape[0])
+    _strip_seq += 1
+    name = f"nkd_audio_{node_id}_{slot}_{_strip_seq}.wav"   # fresh name: HTTP cache
+    out_dir = folder_paths.get_temp_directory()
+    os.makedirs(out_dir, exist_ok=True)
+    with wave.open(os.path.join(out_dir, name), "wb") as f:
+        f.setnchannels(channels)
+        f.setsampwidth(2)
+        f.setframerate(sr)
+        f.writeframes(pcm.t().contiguous().cpu().numpy().tobytes())   # interleaved
+    return {"filename": name, "subfolder": "", "type": "temp", "kind": "audio",
+            "duration": int(pcm.shape[1]) / sr}
+
+
+def audio_previews(audios: dict, node_id: Any) -> dict:
+    """A WAV per audio slot, keyed by slot name. Best-effort, like `tensor_strips`.
+
+    ponytail: written for EVERY audio slot, file-backed ones too - the backend cannot
+    tell which the browser could have read on its own. ~11 MB a stereo minute in temp/,
+    which ComfyUI clears on start; pass the editor's list of computed slots if it bites.
+    """
+    out: dict[str, dict] = {}
+    if not node_id:
+        return out
+    for slot, audio in (audios or {}).items():
+        try:
+            info = write_audio_preview(slot, audio, node_id)
+        except Exception:  # noqa: BLE001 - a preview, never load-bearing
+            info = None
+        if info:
+            out[slot] = info
+    return out
+
+
 def _push_meta(node_id: Any, data: dict) -> None:
     """Send what was really rendered back to this node's editor.
 
@@ -1492,7 +1542,9 @@ class NKDTimeline(io.ComfyNode):
             "start_frame": int(start_frame),
             # Y una hoja de contactos por fuente que llegó como TENSOR, que es la única
             # forma de que el editor pueda enseñar una máscara calculada: no hay fichero.
-            "tensors": tensor_strips(sources, node_id, fps),
+            # Y el sonido, por la misma razón: un AUDIO calculado no tiene fichero.
+            "tensors": {**tensor_strips(sources, node_id, fps),
+                        **audio_previews(auds, node_id)},
         })
 
         # Blown up to full size only now, and as a VIEW (stride 0 across H and W): no copy,

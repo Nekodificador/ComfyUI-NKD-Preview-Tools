@@ -378,7 +378,13 @@ export class TimelineEditor {
     this.canvas.addEventListener("pointermove", this.onHover);
     this.canvas.addEventListener("pointerleave", this.onLeave);
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
-    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    // Wheel and the middle button go through WINDOW CAPTURE, not the canvas: in Nodes 2.0
+    // the graph's transform pane grabs every wheel (Ctrl or not) and every middle press in
+    // its own capture listener, forwards them to the graph canvas and stops propagation,
+    // so a listener on our canvas never hears them - zoom, pan and middle-drag were dead
+    // there while legacy worked. Window capture runs before the pane's. Same in legacy.
+    window.addEventListener("wheel", this.onWheelCapture, { capture: true, passive: false });
+    window.addEventListener("pointerdown", this.onMiddleCapture, true);
     // Repaint as soon as a source has a frame to show, rather than waiting for a poll.
     this.pool.onReady = () => this.requestRender();
     this.root.addEventListener("keydown", this.onKey);
@@ -858,6 +864,14 @@ export class TimelineEditor {
 
   // ── Interaction ─────────────────────────────────────────────────────────────
 
+  private onWheelCapture = (e: WheelEvent): void => {
+    if (e.target === this.canvas) this.onWheel(e);
+  };
+
+  private onMiddleCapture = (e: PointerEvent): void => {
+    if (e.target === this.canvas && e.button === 1) this.onDown(e);
+  };
+
   private onDown = (e: PointerEvent): void => {
     // Middle button pans, as it does in every editor. preventDefault stops Windows from
     // starting its autoscroll cursor on top of us.
@@ -872,13 +886,15 @@ export class TimelineEditor {
         this.clampScroll();
         this.requestRender();
       };
+      // Capture too, for the same reason as the press: the Nodes 2.0 pane forwards a
+      // middle-button move to the graph and stops it before any bubble listener.
       const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
         this.host.commit();
       };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
       return;
     }
     if (e.button !== 0) return;
@@ -3081,7 +3097,8 @@ export class TimelineEditor {
     this.canvas.removeEventListener("pointercancel", this.onUp);
     this.canvas.removeEventListener("pointerleave", this.onLeave);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
-    this.canvas.removeEventListener("wheel", this.onWheel);
+    window.removeEventListener("wheel", this.onWheelCapture, true);
+    window.removeEventListener("pointerdown", this.onMiddleCapture, true);
     this.root.removeEventListener("keydown", this.onKey);
     this.root.remove();
     // Our elements and only ours. This used to be a module-wide sweep in the node's

@@ -98,7 +98,7 @@ function restoreView(node: any, tl: Timeline): void {
 type SourceEntry = { ref: MediaRef; info: MediaInfo | null; label: string };
 /** One tensor slot's contact sheet, as pushed by `nkd-timeline-meta`. */
 type StripMeta = MediaInfo & { filename: string; subfolder: string; type: string;
-                               tiles: number; cols: number };
+                               tiles: number; cols: number; kind?: "audio" };
 type Host = TimelineHost & {
   clearSourceCache: () => void;
   /** Store what the last run reported. True when it changed something worth redrawing. */
@@ -309,7 +309,8 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
     applyStrips(tensors, onReady) {
       let changed = false;
       for (const [slot, t] of Object.entries(tensors ?? {})) {
-        if (!t?.filename || !(t.tiles > 0)) continue;
+        const isAudio = t?.kind === "audio";
+        if (!t?.filename || !(isAudio || t.tiles > 0)) continue;
         const prev = strips.get(slot);
         if (prev?.ref.filename === t.filename) continue;
         // A fresh name every run on purpose (HTTP caching), so the old sheet is dead
@@ -318,6 +319,14 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
         const ref: MediaRef = {
           filename: t.filename, subfolder: t.subfolder ?? "", type: t.type ?? "temp",
         };
+        if (isAudio) {
+          // A computed AUDIO has no file upstream: this WAV of what arrived is the only
+          // thing the editor can decode. Its length comes from the decode, as for a file.
+          strips.set(slot, { ref, info: null, label: `${slot} · computed` });
+          ensureAudio(ref, onReady);
+          changed = true;
+          continue;
+        }
         const info: MediaInfo = {
           fps: t.fps, frame_count: t.frame_count, duration: t.duration,
           width: t.width, height: t.height,
@@ -766,6 +775,9 @@ comfyApp.registerExtension({
           editor.retightenToSources();
           editor.requestRender();
         });
+        // A computed AUDIO is never placed before its first run (no length to place it
+        // at); now it has a source, so give syncSlots another look.
+        if (gotStrips) syncSlots();
         const gotSize = host.applyMeta(d);
         if (!gotStrips && !gotSize) return;
         if (gotSize) resizeToContent();   // the monitor's aspect drives the node's height
