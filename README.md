@@ -61,6 +61,10 @@ viewing from now on.
 
 [Changelog](docs/changelog.md)
 
+## Credits
+
+NKD Live Preview is based on [PreviewRelay](https://github.com/drozbay/ComfyUI-PreviewRelay) by drozbay (Ablejones), itself a rework of Kijai's ModelPreviewOverrideKJ from [KJNodes](https://github.com/kijai/ComfyUI-KJNodes).
+
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
