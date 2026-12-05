@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-nkd-preview-tools"
 description = "Preview tools for ComfyUI: a floating popup preview, a multi-track video timeline, and a video viewer you can scrub, loop and compare before and after."
-version = "3.16.0"
+version = "3.17.0"
 license = { file = "LICENSE" }
 dependencies  = []
 
@@ -11,4 +11,5 @@ Repository = "https://github.com/Nekodificador/ComfyUI-NKD-Preview-Tools"
 [tool.comfy]
 PublisherId = "nekodificador"
 DisplayName = "NKD Preview Tools"
+Banner = "https://raw.githubusercontent.com/Nekodificador/ComfyUI-NKD-Preview-Tools/main/docs/banner.svg"
 Icon = ""
