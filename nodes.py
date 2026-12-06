@@ -1,3 +1,4 @@
+import asyncio
 import os
 import shutil
 
@@ -202,6 +203,47 @@ def _is_cross_site(request: web.Request) -> bool:
     `--enable-cors-header` swaps that check out.
     """
     return request.headers.get("Sec-Fetch-Site") == "cross-site"
+
+
+@routes.post("/nkd/video/view_export")
+async def _nkd_video_view_export(request: web.Request) -> web.Response:
+    """Shift+click on the Video Viewer's download: the clip as it is on screen, as an mp4.
+
+    Written to temp/ (a review copy, not a deliverable) next to nothing else, and handed back
+    as a /view item for the browser to download. The work runs off the event loop: a long
+    clip takes seconds, and the server must keep answering meanwhile.
+    """
+    if _is_cross_site(request):
+        return web.Response(status=403, text="Cross-site requests are refused")
+    try:
+        body = await request.json()
+        a_path, a_name, _, _ = _resolve_view(body.get("a") or {})
+        b_path = _resolve_view(body["b"])[0] if body.get("b") else None
+        extra_paths = [_resolve_view(x)[0] if x else None for x in (body.get("extras") or [])[:2]]
+        mode = str(body.get("mode") or "off")
+        blend = str(body.get("blend") or "normal")
+        if mode not in ("off", "wipe", "difference", "over", "sheet", "hold")                 or blend not in nkd_video.VIEW_BLENDS:
+            raise ValueError("Unknown mode")
+        first = body.get("counter_from")
+        kw = dict(wipe=float(body.get("wipe", 0.5)), blend=blend,
+                  opacity=float(body.get("opacity", 0.5)),
+                  tag_a=str(body.get("tag_a") or ""), tag_b=str(body.get("tag_b") or ""),
+                  tag_c=str(body.get("tag_c") or ""), tag_d=str(body.get("tag_d") or ""),
+                  extra_paths=extra_paths,
+                  counter_from=None if first is None else int(first))
+    except PermissionError as exc:
+        return web.Response(status=403, text=str(exc))
+    except (ValueError, KeyError, TypeError) as exc:
+        return web.Response(status=400, text=str(exc))
+    folder = os.path.join(folder_paths.get_temp_directory(), "NKDVideoViewer")
+    os.makedirs(folder, exist_ok=True)
+    stem = os.path.splitext(a_name)[0]
+    dst = os.path.join(folder, f"{stem}_view_{mode}.mp4")
+    try:
+        await asyncio.to_thread(nkd_video.export_view, a_path, b_path, dst, mode, **kw)
+    except Exception as exc:  # a file the decoder cannot read: say so instead of a 500
+        return web.Response(status=422, text=f"Could not build the view: {exc}")
+    return web.json_response(nkd_video._view_item(dst, "temp"))
 
 
 @routes.get("/nkd/project/config")
@@ -444,9 +486,9 @@ class NKDPopupPreviewNode(io.ComfyNode):
             # (which only ever had `image` wired at socket 0) is untouched. A wired reference
             # is flashed (press-and-hold) in the viewer; a wired mask is a tinted overlay.
             inputs=[
-                io.Image.Input("image"),
+                io.Image.Input("image", display_name="image (A)"),
                 io.Image.Input(
-                    "reference", optional=True,
+                    "reference", optional=True, display_name="reference (B)",
                     tooltip="Optional reference image — hold in the viewer to flash it over "
                             "this preview (A/B). Wins over the global NKD Reference slot."),
                 io.Mask.Input(

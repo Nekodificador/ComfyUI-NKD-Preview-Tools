@@ -21,6 +21,7 @@ The node passes `image` through untouched, so it can sit inline in a chain (say 
 ## Opening it
 
 - Double-click the node, press **Q**, or use the button in the node.
+- **Full screen**: the button next to Tags puts the whole viewer on the screen, tools included. A Picture-in-Picture window cannot go full screen; use it from the floating panel or its own window.
 - Turn on `open_on_run` to have it open by itself when the node produces an image. It is off by default.
 - Turn on `auto_save` to file every image in the project folder as soon as the run finishes. It is off by default.
 - It opens as a Picture-in-Picture window where the browser supports it, and as a floating panel otherwise. Drag it to any monitor, or pop it out into its own window. Its size and position are remembered.
@@ -31,7 +32,7 @@ The node passes `image` through untouched, so it can sit inline in a chain (say 
 - `reference` and `mask` are optional. Wire them to compare against them or to see the mask as a tinted overlay.
 - With nothing wired, **Hold** compares against your previous render.
 - **Space** shows the reference while held. A quick click on the button pins it until you click again.
-- **V** switches between flash, wipe (drag the divider) and difference.
+- **V** switches between flash, wipe (drag the divider), difference, over (the reference laid on top with a blend mode and an opacity) and side by side.
 - In wipe mode **Space** sweeps the divider across: over to the reference on press, back to the render on release.
 - **Align** (**A**) lays the reference over the render when an edit model has shifted or zoomed the picture by a few pixels, so a wipe has no seam and Restore leaves no step. It measures once, in about a second, and the tooltip shows the shift and zoom it found. **A** again turns it off; on a new render it measures again.
 - **M** shows the mask overlay while held.
@@ -78,6 +79,8 @@ Shortcuts only act while the pointer is over the viewer.
 - Drag, wheel or pinch: pan and zoom.
 - Double-click: 1:1 or fit.
 - **0** or **F**: fit to window. **1**: 100%.
+- Hover: position, RGB in 0–1, luminance and the mask value, for the side under the pointer (A or B).
+- **Ctrl+click**: pin that pixel. **Ctrl+Shift+drag**: pin the average of a box. **Ctrl+right-click**: drop the pin.
 - **Shift** with the arrow keys: pan.
 - **S**: save. **C**: copy.
 - **V**: compare mode. **A**: align the reference.

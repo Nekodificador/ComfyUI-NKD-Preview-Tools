@@ -788,6 +788,42 @@ def test_node_token_falls_back_to_a_clean_name():
     print("  ok  test_node_token_falls_back_to_a_clean_name")
 
 
+def test_source_token_names_the_nearest_upstream_file():
+    """%source% follows the media socket up to the closest loader and takes its file stem;
+    a generated clip with no loader upstream falls back to NKD."""
+    import nkd_video
+
+    class FakeHidden:
+        unique_id = "9"
+        prompt = {
+            "9": {"inputs": {"images": ["5", 0], "fps": 24}},
+            "5": {"inputs": {"image": ["3", 0], "mask": ["4", 0]}},
+            "3": {"inputs": {"file": "plates/SH010_plate.mov [input]"}},
+            "4": {"inputs": {"image": "far_away.png"}},
+        }
+
+    class Generated(FakeHidden):
+        prompt = {"9": {"inputs": {"images": ["2", 0]}}, "2": {"inputs": {"seed": 1}}}
+
+    node = nkd_video.NKDVideoViewer
+    try:
+        node.hidden = FakeHidden()
+        assert node._source_name() == "SH010_plate", node._source_name()
+        class Bracketed(FakeHidden):
+            prompt = {"9": {"inputs": {"images": ["3", 0]}},
+                      "3": {"inputs": {"file": "Clips [Jy0Y0vMgiDM] 438.14-440.01.mp4 [input]"}}}
+        node.hidden = Bracketed()
+        # Only a TRAILING [input] is a loader suffix; brackets inside the name are the name.
+        assert node._source_name() == "Clips [Jy0Y0vMgiDM] 438.14-440.01", node._source_name()
+        node.hidden = Generated()
+        assert node._source_name() == "NKD", node._source_name()
+        node.hidden = None
+        assert node._source_name() == "NKD"
+    finally:
+        node.hidden = None
+    print("  ok  test_source_token_names_the_nearest_upstream_file")
+
+
 def test_a_mask_encodes_as_grey_frames():
     """A MASK is (B,H,W) with no channel axis - it has to become greyscale, not crash.
 
@@ -1244,6 +1280,48 @@ def test_project_versioning_shares_one_version_per_run():
             nkd_video._ENCODED.clear()
     print("  ok  test_project_versioning_shares_one_version_per_run")
 
+
+
+def test_view_export_composes_like_the_viewer():
+    """Shift+click "save what you see": each compare mode, B fitted like object-fit:contain
+    and followed by time, side by side at double width, and a real mp4 at the end."""
+    import tempfile
+    import numpy as np
+    import nkd_video
+
+    a = np.zeros((4, 40, 80, 3), np.uint8); a[..., 0] = 200          # red, 80x40
+    b = np.zeros((1, 40, 40, 3), np.uint8); b[..., 2] = 100          # blue still, square
+    cv = nkd_video.compose_view
+    # B is 40x40 contained in 80x40: it covers x 20..59; outside it A shows (as on screen).
+    w = cv(a, 24, b, 24, "wipe", wipe=0.5)
+    assert w.shape == (4, 40, 80, 3)
+    assert tuple(w[0, 20, 30]) == (0, 0, 100) and tuple(w[0, 20, 50]) == (200, 0, 0)
+    assert tuple(w[0, 20, 5]) == (200, 0, 0), "letterbox around B shows A"
+    s = cv(a, 24, b, 24, "sheet")
+    assert s.shape == (4, 40, 160, 3) and tuple(s[0, 20, 120]) == (0, 0, 100)
+    d = cv(a, 24, b, 24, "difference")
+    assert tuple(d[0, 20, 40]) == (200, 0, 100)
+    o = cv(a, 24, b, 24, "over", blend="normal", opacity=0.5)
+    assert tuple(o[0, 20, 40]) == (100, 0, 50), tuple(o[0, 20, 40])
+    c = np.zeros((2, 40, 80, 3), np.uint8); c[..., 1] = 150          # green, 2 frames
+    g = cv(a, 24, b, 24, "sheet", extras=[(c, 12), None])
+    assert g.shape == (4, 80, 160, 3), g.shape
+    assert tuple(g[0, 60, 40]) == (0, 150, 0), "C bottom-left"
+    assert tuple(g[0, 60, 120]) == (0, 0, 0), "no D: an empty cell"
+    assert tuple(g[3, 60, 40]) == (0, 150, 0), "C followed by time, held on its last frame"
+    tagged = cv(a, 24, b, 24, "off", tag_a="A · plate", counter_from=1001)
+    assert not np.array_equal(tagged[0], a[0]) and not np.array_equal(tagged[0], tagged[1]),         "tags drawn, and the counter differs per frame"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "a.mp4")
+        frames = torch.from_numpy(np.repeat(a, 3, axis=0)).float() / 255
+        nkd_video.encode_video(frames, src, nkd_video.FORMATS["mp4 / h264"], 24.0, 18.0,
+                               "veryfast", None, None, None)
+        dst = os.path.join(tmp, "view.mp4")
+        nkd_video.export_view(src, None, dst, "off", counter_from=1)
+        got, fps = nkd_video.decode_rgb(dst)
+        assert got.shape[0] == 12 and abs(fps - 24) < 0.01, (got.shape, fps)
+    print("  ok  test_view_export_composes_like_the_viewer")
 
 if __name__ == "__main__":
     for name, fn in sorted(list(globals().items())):

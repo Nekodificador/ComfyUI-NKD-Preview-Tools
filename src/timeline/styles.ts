@@ -132,17 +132,44 @@ const CSS = `
 /* A/B compare. The reference is a second <video> stacked on top and clipped back, so the
    composite is the browser's, not an approximation. */
 .nkd-vid-ref { z-index: 1; pointer-events: none; }
+.nkd-vid-region {
+  position: absolute; z-index: 3; display: none; pointer-events: none;
+  border: 1px dashed #ffd166; background: rgba(255,209,102,0.08);
+}
+.nkd-vid-counter {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2;
+  pointer-events: none; color: rgba(255,255,255,0.9); font: 600 clamp(18px, 9cqw, 64px)/1 monospace;
+  text-shadow: 0 0 6px #000, 0 0 2px #000;
+}
+.nkd-vid-stage { container-type: inline-size; }
+.nkd-vid-frame {
+  width: 52px; height: 22px; box-sizing: border-box; padding: 0 4px; text-align: right;
+  background: #252830; border: 1px solid #3a3d46; border-radius: 4px; color: #c8d0e0;
+  font: 11px monospace;
+}
+.nkd-vid-frame:focus { outline: none; border-color: #4ab4ff; }
+.nkd-vid-sheet .nkd-vid-el:not(.nkd-vid-ref) { width: 50%; }
+.nkd-vid-sheet .nkd-vid-ref { left: 50%; width: 50%; }
+.nkd-vid-grid .nkd-vid-el { width: 50% !important; height: 50%; }
+.nkd-vid-grid .nkd-vid-c { top: 50%; left: 0; }
+.nkd-vid-grid .nkd-vid-d { top: 50%; left: 50%; }
+.nkd-vid-over { display: inline-flex; align-items: center; gap: 4px; }
+.nkd-vid-over-sel {
+  height: 22px; background: #252830; border: 1px solid #3a3d46; border-radius: 4px;
+  color: #c8d0e0; font: 11px system-ui, sans-serif;
+}
+.nkd-vid-over-op { width: 70px; }
+/* Same divider as the Popup Preview: a white line with a white grip in the middle. */
 .nkd-vid-divider {
-  position: absolute; top: 0; bottom: 0; width: 2px; z-index: 2;
-  background: #4ab4ff; box-shadow: 0 0 6px rgba(0,0,0,0.6);
+  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; z-index: 2;
+  background: rgba(255,255,255,0.85); box-shadow: 0 0 6px rgba(0,0,0,0.6);
   pointer-events: none;
 }
-.nkd-vid-divider::before, .nkd-vid-divider::after {
-  content: ""; position: absolute; left: 50%; transform: translateX(-50%);
-  border: 5px solid transparent;
+.nkd-vid-divider::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: #fff; box-shadow: 0 0 6px rgba(0,0,0,0.6);
 }
-.nkd-vid-divider::before { top: 50%; margin-top: -14px; border-bottom-color: #4ab4ff; }
-.nkd-vid-divider::after { top: 50%; margin-top: 4px; border-top-color: #4ab4ff; }
 
 /* Full screen: the whole widget goes, so the transport and the compare controls come with
    it. The picture takes whatever is left and letterboxes itself.
@@ -210,6 +237,81 @@ const CSS = `
   width: max-content;      /* content-sized, so offsetWidth is the intrinsic row width */
   max-width: none;
 }
+/* ── The Popup Preview's look, for the Video Viewer ──────────────────────────────────
+   Reference: the Popup at full screen (js/popup_preview.js). Same dock, islands, buttons,
+   active state, badges and corner info, so the two viewers read as one tool. */
+.nkd-vid .nkd-vid-bar {
+  background: #13171c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px;
+  padding: 5px 6px; gap: 6px; justify-content: space-between;
+}
+.nkd-vid-island {
+  display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px;
+  background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08);
+}
+.nkd-vid-island .nkd-tl-btn {
+  height: 24px; padding: 0 7px; gap: 6px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #ccc; font: 12px system-ui, sans-serif; white-space: nowrap;
+}
+.nkd-vid-island .nkd-tl-btn:hover { background: rgba(255,255,255,0.08); border-color: transparent; color: #fff; }
+.nkd-vid-island .nkd-tl-btn.on {
+  background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
+}
+.nkd-vid-island .nkd-tl-btn .pi { font-size: 13px; }
+.nkd-vid-island .nkd-vid-frame { height: 22px; background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
+.nkd-vid-island .nkd-vid-over-sel { background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
+.nkd-vid-island-out { margin-left: auto; }
+.nkd-vid .nkd-tl-status { color: rgba(255,255,255,0.35); }
+
+/* Names on the buttons when there is room for them: full screen, as the Popup does. */
+.nkd-vid-lbl { display: none; }
+.nkd-vid:fullscreen .nkd-vid-lbl { display: inline; }
+.nkd-vid:fullscreen .nkd-vid-island .nkd-tl-btn { height: 28px; padding: 0 9px; }
+.nkd-vid-lbl kbd {
+  margin-left: 5px; padding: 0 4px; border-radius: 3px; background: #2c2e36;
+  color: rgba(255,255,255,0.55); font: 10px monospace;
+}
+
+/* Corner: "?" with every shortcut, then size · pixel readout · pinned sample. */
+.nkd-vid-help {
+  position: absolute; top: 8px; left: 8px; z-index: 6; width: 22px; height: 22px;
+  display: flex; align-items: center; justify-content: center; border-radius: 6px; cursor: help;
+  color: rgba(255,255,255,0.55); background: rgba(28,28,28,0.85);
+  border: 1px solid rgba(255,255,255,0.12); opacity: 0.5; transition: opacity 0.25s, color 0.14s;
+}
+.nkd-vid-stage:hover .nkd-vid-help { opacity: 1; }
+.nkd-vid-help:hover { color: #fff; }
+.nkd-vid-help .pi { font-size: 11px; }
+.nkd-vid-help-panel {
+  position: absolute; top: 28px; left: 0; display: none; width: 330px; padding: 10px 12px;
+  border-radius: 8px; background: rgba(18,18,18,0.97); border: 1px solid rgba(255,255,255,0.12);
+  box-shadow: 0 10px 34px rgba(0,0,0,0.55); font: 11px/1.75 system-ui, sans-serif;
+  color: rgba(255,255,255,0.72); cursor: default;
+}
+.nkd-vid-help:hover .nkd-vid-help-panel { display: block; }
+.nkd-vid-help-panel > div { display: grid; grid-template-columns: 118px 1fr; column-gap: 8px; }
+.nkd-vid-help-panel kbd { color: #9fe09f; font-family: monospace; }
+.nkd-vid-info {
+  position: absolute; top: 12px; left: 38px; right: 8px; z-index: 5; display: flex; gap: 10px;
+  pointer-events: none; font: 11px monospace; color: rgba(255,255,255,0.3);
+  white-space: nowrap; overflow: hidden;
+}
+.nkd-vid-px { color: rgba(255,255,255,0.55); }
+.nkd-vid-pin { color: #ffd166; }
+.nkd-vid-pin:not(:empty)::before { content: "pin  "; }
+
+/* Badges: the Popup's. B (the reference) red, A (the render) grey; B on the left and A on the
+   right except side by side, where each sits on its own half. */
+.nkd-vid-tag {
+  position: absolute; top: 40px; right: 8px; z-index: 5; pointer-events: none;
+  max-width: calc(50% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: rgba(40,40,40,0.92); color: #fff; font: bold 11px monospace; letter-spacing: 1px;
+  padding: 4px 9px; border-radius: 4px;
+}
+.nkd-vid-tag-b { right: auto; left: 8px; background: rgba(180,32,48,0.92); }
+.nkd-vid-sheet .nkd-vid-tag:not(.nkd-vid-tag-b) { right: auto; left: 8px; }
+.nkd-vid-sheet .nkd-vid-tag-b { left: calc(50% + 8px); }
+.nkd-vid-tag-c { top: calc(50% + 8px); left: 8px; right: auto; }
+.nkd-vid-tag-d { top: calc(50% + 8px); left: calc(50% + 8px); right: auto; }
 `;
 
 export function ensureStyles(): void {

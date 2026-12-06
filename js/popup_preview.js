@@ -7,7 +7,7 @@ import { api } from "../../scripts/api.js";
 import {
     config as nkdConfig, ensureStyles, loadConfig, mountDomWidget, projectChip,
     saveToProject, shareCopy, BrushLayer, adjustBrush, radiusFor, stepSize, findAlign, alignBox,
-    guardWidgetOrder, onRelay, relayMatches, relaysUpstream, relayMediaUrl, stepText,
+    guardWidgetOrder, onRelay, relayMatches, relaysUpstream, relayMediaUrl, stepText, sourceName,
 } from "./nkd_timeline.js";
 
 const NODE_TYPE = "NKDPopupPreviewNode";
@@ -334,6 +334,16 @@ const VIEWER_CSS = `
 .nkd-pv-viewer-root.holding-ref .nkd-pv-vimg{visibility:hidden}
 .nkd-pv-viewer-root.holding-ref .nkd-pv-refclip,.nkd-pv-viewer-root.cmp-wipe .nkd-pv-refclip,.nkd-pv-viewer-root.cmp-diff .nkd-pv-refclip{display:block}
 .nkd-pv-viewer-root.cmp-diff .nkd-pv-refclip{mix-blend-mode:difference}
+.nkd-pv-viewer-root:is(.cmp-over,.cmp-sheet) .nkd-pv-refclip{display:block}
+.nkd-pv-viewer-root.cmp-sheet .nkd-pv-refclip{clip-path:inset(0 0 0 50%) !important;background:#050505}
+.nkd-pv-viewer-root.cmp-sheet:not(.holding-ref) :is(.nkd-pv-ref-badge,.nkd-pv-cur-badge){display:block}
+.nkd-pv-viewer-root.cmp-sheet .nkd-pv-cur-badge{left:14px;right:auto}
+.nkd-pv-viewer-root.cmp-sheet:not(.holding-ref) .nkd-pv-ref-badge{left:calc(50% + 14px)}
+.nkd-pv-over-ctl{display:none;align-items:center;gap:4px}
+.nkd-pv-viewer-root:fullscreen{width:100vw;height:100vh;background:#050505}
+.nkd-pv-viewer-root.cmp-over .nkd-pv-over-ctl{display:inline-flex}
+.nkd-pv-over-sel{height:24px;background:#252830;border:1px solid #3a3d46;border-radius:4px;color:#c8d0e0;font:11px system-ui,sans-serif}
+.nkd-pv-over-op{width:70px}
 .nkd-pv-viewer-root.holding-ref .nkd-pv-refclip{clip-path:none !important;mix-blend-mode:normal !important}
 .nkd-pv-wipe{position:absolute;top:0;bottom:var(--pv-dock);width:28px;margin-left:-14px;z-index:4;display:none;cursor:ew-resize;touch-action:none}
 .nkd-pv-wipe::before{content:"";position:absolute;left:13px;top:0;bottom:0;width:2px;background:rgba(255,255,255,0.85);box-shadow:0 0 6px rgba(0,0,0,0.6)}
@@ -354,6 +364,9 @@ const VIEWER_CSS = `
 .nkd-pv-cur-badge{left:auto;right:14px;background:rgba(40,40,40,0.92)}
 .nkd-pv-viewer-root.holding-ref .nkd-pv-ref-badge,.nkd-pv-viewer-root.cmp-wipe .nkd-pv-ref-badge,.nkd-pv-viewer-root.cmp-wipe .nkd-pv-cur-badge{display:block}
 .nkd-pv-viewer-root.holding-ref .nkd-pv-cur-badge{display:none}
+.nkd-pv-viewer-root.tags-on .nkd-pv-cur-badge{display:block}
+.nkd-pv-viewer-root.tags-on.holding-ref .nkd-pv-cur-badge{display:none}
+.nkd-pv-viewer-root.tags-on :is(.nkd-pv-ref-badge,.nkd-pv-cur-badge){font-weight:normal;letter-spacing:0;max-width:calc(50% - 28px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nkd-pv-mask-ov{position:absolute;top:0;left:0;transform-origin:0 0;pointer-events:none;display:none;z-index:2;-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-mode:luminance;mask-mode:luminance;}
 .nkd-pv-viewer-root.holding-mask .nkd-pv-mask-ov,.nkd-pv-viewer-root.mask-on .nkd-pv-mask-ov{display:block}
 .nkd-pv-mask-ctl{display:flex;gap:6px;align-items:center;}
@@ -372,8 +385,8 @@ const VIEWER_CSS = `
    so no button ever sits over the picture -- the twin of the paint strip on top.
    Three islands by family: compare / view / output. Each island is its own flex box,
    so a narrow viewer wraps by island instead of splitting a family. */
-.nkd-pv-dock{position:absolute;left:0;right:0;bottom:0;z-index:8;display:flex;flex-wrap:nowrap;overflow:hidden;justify-content:space-between;align-items:center;gap:6px;padding:6px 10px;background:#141414;border-top:1px solid rgba(255,255,255,0.08);}
-.nkd-pv-island{flex:none;display:flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:2px;border-radius:8px;background:#1d1d1d;border:1px solid rgba(255,255,255,0.08);}
+.nkd-pv-dock{position:absolute;left:0;right:0;bottom:0;z-index:8;display:flex;flex-wrap:nowrap;overflow:hidden;justify-content:space-between;align-items:center;gap:6px;padding:6px 10px;background:#13171c;border-top:1px solid rgba(255,255,255,0.08);}
+.nkd-pv-island{flex:none;display:flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:2px;border-radius:8px;background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.08);}
 .nkd-pv-island .nkd-pv-vbtn{height:28px;padding:0 9px;font-size:12px;background:transparent;border-color:transparent;backdrop-filter:none}
 .nkd-pv-island .nkd-pv-vbtn:hover{background:rgba(255,255,255,0.08)}
 .nkd-pv-island-view .nkd-pv-lbl{display:none}
@@ -399,6 +412,9 @@ const VIEWER_CSS = `
 .nkd-pv-zoom{pointer-events:auto;cursor:pointer;font:inherit;color:rgba(255,255,255,0.55);background:rgba(28,28,28,0.7);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:1px 6px}
 .nkd-pv-zoom:hover{color:#fff}
 .nkd-pv-px{color:rgba(255,255,255,0.55)}
+.nkd-pv-pin{color:#ffd166}
+.nkd-pv-pin:not(:empty)::before{content:"pin  "}
+.nkd-pv-region{position:absolute;display:none;border:1px dashed #ffd166;background:rgba(255,209,102,0.08);pointer-events:none;z-index:4}
 .nkd-pv-more{position:relative;display:inline-flex}
 .nkd-pv-more-menu{position:absolute;bottom:36px;right:0;display:none;flex-direction:column;align-items:stretch;gap:6px;padding:6px;border-radius:8px;background:rgba(18,18,18,0.97);border:1px solid rgba(255,255,255,0.12);box-shadow:0 10px 34px rgba(0,0,0,0.55);z-index:9}
 .nkd-pv-more.open .nkd-pv-more-menu{display:flex}
@@ -425,7 +441,7 @@ const VIEWER_CSS = `
 .nkd-pv-vwrap{margin-top:var(--pv-strip);height:calc(100% - var(--pv-strip) - var(--pv-dock))}
 .nkd-pv-viewer-root.painting :is(.nkd-pv-help,.nkd-pv-info,.nkd-pv-live-badge,.nkd-pv-count,.nkd-pv-ref-badge,.nkd-pv-cur-badge,.nkd-pv-btn-close){margin-top:var(--pv-strip)}
 .nkd-pv-viewer-root.painting .nkd-pv-wipe{top:var(--pv-strip)}
-.nkd-pv-paint-row{position:absolute;top:0;left:0;right:0;min-height:40px;z-index:8;display:none;flex-wrap:nowrap;overflow:hidden;align-items:center;gap:6px;padding:6px 10px;background:#141414;border-bottom:1px solid rgba(255,255,255,0.08);}
+.nkd-pv-paint-row{position:absolute;top:0;left:0;right:0;min-height:40px;z-index:8;display:none;flex-wrap:nowrap;overflow:hidden;align-items:center;gap:6px;padding:6px 10px;background:#13171c;border-bottom:1px solid rgba(255,255,255,0.08);}
 .nkd-pv-viewer-root.painting .nkd-pv-paint-row{display:flex}
 .nkd-pv-paint-row .nkd-pv-vbtn{height:28px;padding:0 9px;font-size:12px;flex:none}
 .nkd-pv-paint-row .nkd-pv-sep{width:1px;height:20px;background:rgba(255,255,255,0.1);flex:none;margin:0 2px}
@@ -444,6 +460,8 @@ const VIEWER_CSS = `
 // Inline SVG icons (consistent stroke, currentColor) — replaces emoji/box glyphs
 // that rendered at inconsistent sizes and baselines across platforms.
 const ICON = {
+    full:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
+    tags:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
     stamp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v5l-1 3h6v5H4v-5h6L9 8zM5 20h14"/></svg>',
     run:   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
     fit:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>',
@@ -494,6 +512,7 @@ function createViewerDOM(opts = {}) {
 
     root.innerHTML = `
         <div class="nkd-pv-vwrap">
+            <div class="nkd-pv-region"></div>
             <img class="nkd-pv-vimg" alt="" draggable="false">
             <div class="nkd-pv-refclip"><img class="nkd-pv-refimg" alt="" draggable="false"></div>
             <div class="nkd-pv-mask-ov"></div>
@@ -542,7 +561,7 @@ function createViewerDOM(opts = {}) {
             </div>
         </div>
         <button class="nkd-pv-btn-close nkd-pv-vbtn" title="Close">${ICON.close}<span class="nkd-pv-lbl">Close</span></button>
-        <div class="nkd-pv-info"><span class="nkd-pv-dims"></span><button class="nkd-pv-zoom" title="Zoom - click for 100%"></button><span class="nkd-pv-px"></span></div>
+        <div class="nkd-pv-info"><span class="nkd-pv-dims"></span><button class="nkd-pv-zoom" title="Zoom - click for 100%"></button><span class="nkd-pv-px"></span><span class="nkd-pv-pin"></span></div>
         <div class="nkd-pv-paint-row">
             <span class="nkd-pv-seg">
                 <button class="nkd-pv-btn-lrestore nkd-pv-vbtn" title="Paint where the reference / previous render comes back (X swaps)">${ICON.swap}<span class="nkd-pv-lbl">Restore</span></button>
@@ -569,7 +588,8 @@ function createViewerDOM(opts = {}) {
             <div class="nkd-pv-island nkd-pv-island-cmp">
                 <button class="nkd-pv-btn-paint nkd-pv-vbtn" title="Paint the previous render back in, or a mask to regenerate (P)">${ICON.brush}<span class="nkd-pv-lbl">Paint</span></button>
                 <button class="nkd-pv-btn-hold nkd-pv-vbtn" title="Hold to show reference image (Space)" style="display:${refUrl ? '' : 'none'}">${ICON.swap}<span class="nkd-pv-lbl">Hold for Ref</span></button>
-                <button class="nkd-pv-btn-cmp nkd-pv-vbtn" title="Compare mode (V): Flash / Wipe / Diff" style="display:none">${ICON.cmp}<span class="nkd-pv-lbl">Flash</span></button>
+                <button class="nkd-pv-btn-cmp nkd-pv-vbtn" title="Compare mode (V): Flash / Wipe / Diff / Over / Side by side" style="display:none">${ICON.cmp}<span class="nkd-pv-lbl">Flash</span></button>
+                <span class="nkd-pv-over-ctl"><select class="nkd-pv-over-sel" title="How the reference is laid over the render">${["normal", "screen", "multiply", "overlay", "soft-light", "difference", "lighten", "darken"].map(b => `<option>${b}</option>`).join("")}</select><input type="range" class="nkd-pv-over-op" min="0" max="100" title="Reference opacity"></span>
                 <button class="nkd-pv-btn-align nkd-pv-vbtn" title="Align the reference onto this render: shift + zoom (A)" style="display:none">${ICON.align}<span class="nkd-pv-lbl">Align</span></button>
                 <span class="nkd-pv-mask-ctl" style="display:${maskUrl ? '' : 'none'}">
                     <button class="nkd-pv-btn-mask nkd-pv-vbtn" title="Toggle the reference mask overlay — hold M to peek">${ICON.mask}<span class="nkd-pv-lbl">Mask</span></button>
@@ -581,6 +601,8 @@ function createViewerDOM(opts = {}) {
                 <button class="nkd-pv-btn-fit nkd-pv-vbtn" title="Fit image to window (0)">${ICON.fit}<span class="nkd-pv-lbl">Fit Image</span></button>
                 <button class="nkd-pv-btn-100 nkd-pv-vbtn" title="Actual size (1)">${ICON.pixel}<span class="nkd-pv-lbl">1:1 Pixel</span></button>
                 <button class="nkd-pv-btn-adj nkd-pv-vbtn" title="Fit window to image">${ICON.win}<span class="nkd-pv-lbl">Fit Window</span></button>
+                <button class="nkd-pv-btn-tags nkd-pv-vbtn" title="Name each side: which image it is and its size">${ICON.tags}<span class="nkd-pv-lbl">Tags</span></button>
+                <button class="nkd-pv-btn-full nkd-pv-vbtn" title="Full screen (Esc leaves it)">${ICON.full}<span class="nkd-pv-lbl">Full screen</span></button>
             </div>
             <div class="nkd-pv-island nkd-pv-island-out">
                 <button class="nkd-pv-btn-run nkd-pv-vbtn" title="Queue this node (Shift+Q)" style="display:${onQueue ? '' : 'none'}">${ICON.run}<span class="nkd-pv-lbl">Run</span></button>
@@ -593,6 +615,10 @@ function createViewerDOM(opts = {}) {
     const wrap    = root.querySelector(".nkd-pv-vwrap");
     const img     = root.querySelector(".nkd-pv-vimg");
     const refImg  = root.querySelector(".nkd-pv-refimg");
+    // Tags: name and size on each side of the compare. Declared up here because the compare
+    // code below already calls setRefLabel() while it sets itself up.
+    let tagsOn = localStorage.getItem("nkd_pv_tags") === "1";
+    const btnTags = root.querySelector(".nkd-pv-btn-tags");
     const empty   = root.querySelector(".nkd-pv-empty");
     const dims    = root.querySelector(".nkd-pv-dims");
     const btnHold = root.querySelector(".nkd-pv-btn-hold");
@@ -600,7 +626,38 @@ function createViewerDOM(opts = {}) {
     const paintCv = root.querySelector(".nkd-pv-paint");
     const zoomBtn = root.querySelector(".nkd-pv-zoom");
     const pxEl    = root.querySelector(".nkd-pv-px");
-    let pxCtx = null, pxSrc = "", pxLast = 0;   // cached 2D copy of the image for the pixel readout
+    let pxLast = 0;
+    // Cached 2D copies for the pixel readout, one per picture (render, reference, mask),
+    // rebuilt when that picture's src changes.
+    const pxCache = new Map();
+    let maskImg = null;
+    const pxCtxOf = (im) => {
+        if (!im?.naturalWidth) return null;
+        const c = pxCache.get(im);
+        if (c && c.src === im.src) return c;
+        const cv = root.ownerDocument.createElement("canvas");
+        cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(im, 0, 0);
+        const fresh = { src: im.src, ctx, w: cv.width, h: cv.height };
+        pxCache.set(im, fresh);
+        return fresh;
+    };
+    /** Mean RGBA (0..1) of a box in `im`, the box given in RENDER pixels: the reference and the
+     *  mask are shown stretched over the render, so they are read at the same proportion. */
+    const sampleBox = (im, x0, y0, x1, y1, nw, nh) => {
+        const c = pxCtxOf(im);
+        if (!c) return null;
+        const sx = c.w / nw, sy = c.h / nh;
+        const ax = Math.max(0, Math.floor(x0 * sx)), ay = Math.max(0, Math.floor(y0 * sy));
+        const bw = Math.max(1, Math.min(c.w - ax, Math.ceil((x1 - x0 + 1) * sx)));
+        const bh = Math.max(1, Math.min(c.h - ay, Math.ceil((y1 - y0 + 1) * sy)));
+        const d = c.ctx.getImageData(ax, ay, bw, bh).data, n = d.length / 4, m = [0, 0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 4; k++) m[k] += d[i + k];
+        return m.map(v => v / n / 255);
+    };
+    const fmtPx = (side, v) => `${side}  ${v.slice(0, 3).map(x => x.toFixed(3)).join(" ")}` +
+        `  L ${((0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]) * 100).toFixed(1)}%`;
 
     let scale = 1, tx = 0, ty = 0, fitScale = 1;
     let panning = false, sx = 0, sy = 0, stx = 0, sty = 0;
@@ -661,7 +718,9 @@ function createViewerDOM(opts = {}) {
         }
         refImg.style.width  = b.w + "px";
         refImg.style.height = b.h + "px";
-        refImg.style.transform = `translate(${tx + b.x * scale}px,${ty + b.y * scale}px) scale(${scale})`;
+        // Side by side: the same view of the reference, one half-width to the right.
+        const half = root.classList.contains("cmp-sheet") && !root.classList.contains("holding-ref") ? wrap.clientWidth / 2 : 0;
+        refImg.style.transform = `translate(${tx + half + b.x * scale}px,${ty + b.y * scale}px) scale(${scale})`;
         refImg.style.imageRendering = rendering;
     }
 
@@ -677,7 +736,8 @@ function createViewerDOM(opts = {}) {
         tx = (wrap.clientWidth - nw) / 2; ty = (wrap.clientHeight - nh) / 2; apply();
     }
     function fit() {
-        const ww = wrap.clientWidth, wh = wrap.clientHeight;
+        // Side by side fits each picture in its own half.
+        const ww = wrap.clientWidth / (root.classList.contains("cmp-sheet") ? 2 : 1), wh = wrap.clientHeight;
         const nw = img.naturalWidth, nh = img.naturalHeight;
         if (!nw || !nh) return;
         if (hold11) return oneToOne();
@@ -723,7 +783,6 @@ function createViewerDOM(opts = {}) {
     };
 
     img.addEventListener("load", () => {
-        pxCtx = null;
         const nw = img.naturalWidth, nh = img.naturalHeight;
         if (userView && lastNW && nw && nh) {
             // Same on-screen size whatever the new resolution (TAESD frames are small).
@@ -744,8 +803,8 @@ function createViewerDOM(opts = {}) {
     // Latch: a quick click on the button pins the reference (trackpads / touch cannot hold);
     // click again to release. Holding still works as before.
     let latched = false, pressT = 0;
-    const showRef = () => { if (!curRef || holding) return; setRefLabel(); holding = true; root.classList.add("holding-ref"); btnHold.classList.add("active"); };
-    const showCur = (force) => { if (!holding || (latched && force !== true)) return; holding = false; latched = false; root.classList.remove("holding-ref"); btnHold.classList.remove("active"); };
+    const showRef = () => { if (!curRef || holding) return; setRefLabel(); holding = true; root.classList.add("holding-ref"); btnHold.classList.add("active"); if (curRef) apply(); };
+    const showCur = (force) => { if (!holding || (latched && force !== true)) return; holding = false; latched = false; root.classList.remove("holding-ref"); btnHold.classList.remove("active"); if (curRef) apply(); };
     btnHold.addEventListener("mousedown", e => {
         e.preventDefault();
         if (latched) { showCur(true); return; }
@@ -780,7 +839,10 @@ function createViewerDOM(opts = {}) {
     // ── Compare modes: flash (hold) / wipe (divider) / diff ─────────────────────
     const cmpBtn = root.querySelector(".nkd-pv-btn-cmp"), wipeEl = root.querySelector(".nkd-pv-wipe"),
           refClip = root.querySelector(".nkd-pv-refclip");
-    const MODES = ["flash", "wipe", "diff"];
+    const MODES = ["flash", "wipe", "diff", "over", "sheet"];
+    const overSel = root.querySelector(".nkd-pv-over-sel"), overOp = root.querySelector(".nkd-pv-over-op");
+    let overBlend = localStorage.getItem("nkd_cmp_over_blend") || "normal";
+    let overOpacity = +(localStorage.getItem("nkd_cmp_over_op") ?? 50);
     let cmpMode = localStorage.getItem("nkd_cmp_mode");
     if (!MODES.includes(cmpMode)) cmpMode = "flash";
     let wipeX = 0.5;
@@ -788,8 +850,16 @@ function createViewerDOM(opts = {}) {
         setRefLabel();
         root.classList.toggle("cmp-wipe", !!curRef && cmpMode === "wipe");
         root.classList.toggle("cmp-diff", !!curRef && cmpMode === "diff");
+        const wasSheet = root.classList.contains("cmp-sheet");
+        root.classList.toggle("cmp-over", !!curRef && cmpMode === "over");
+        root.classList.toggle("cmp-sheet", !!curRef && cmpMode === "sheet");
+        refClip.style.mixBlendMode = curRef && cmpMode === "over" ? overBlend : "";
+        refClip.style.opacity = curRef && cmpMode === "over" ? `${overOpacity / 100}` : "";
+        overSel.value = overBlend; overOp.value = `${overOpacity}`;
+        // Entering or leaving side by side changes the room each picture has: refit.
+        if (wasSheet !== root.classList.contains("cmp-sheet") && img.naturalWidth) fit();
         cmpBtn.style.display = curRef ? "" : "none";
-        cmpBtn.querySelector(".nkd-pv-lbl").textContent = cmpMode[0].toUpperCase() + cmpMode.slice(1);
+        cmpBtn.querySelector(".nkd-pv-lbl").textContent = cmpMode === "sheet" ? "Side by side" : cmpMode[0].toUpperCase() + cmpMode.slice(1);
         // Clamped so a divider parked at an edge by the Space sweep keeps its whole grip in view.
         wipeEl.style.left = `clamp(14px, ${wipeX * 100}%, calc(100% - 14px))`;
         // Reference layer sits on top and reads left = before, right = after.
@@ -801,6 +871,9 @@ function createViewerDOM(opts = {}) {
         syncCmp();
     };
     cmpBtn.addEventListener("click", cycleCmp);
+    overSel.addEventListener("change", () => { overBlend = overSel.value; localStorage.setItem("nkd_cmp_over_blend", overBlend); syncCmp(); });
+    overOp.addEventListener("input", () => { overOpacity = +overOp.value; localStorage.setItem("nkd_cmp_over_op", `${overOpacity}`); syncCmp(); });
+    for (const c of [overSel, overOp]) c.addEventListener("keydown", e => e.stopPropagation());
 
     // ── Align (A): measure the reference against THIS render, then click again to drop it.
     // A new render keeps the alignment (same model, same drift) until A measures again.
@@ -906,11 +979,36 @@ function createViewerDOM(opts = {}) {
     const holdLbl  = btnHold.querySelector(".nkd-pv-lbl");
     function setRefLabel() {
         // Read on every show: renaming a socket must not need a re-run to reach the badge.
-        const { ref, cur } = labels();
-        refBadge.textContent = ref || "REF";
-        curBadge.textContent = cur || "IMAGE";
+        const { ref, cur, refName, curName } = labels();
+        const size = (im) => im?.naturalWidth ? ` · ${im.naturalWidth}×${im.naturalHeight}` : "";
+        refBadge.textContent = tagsOn ? `B · ${refName || ref || "REF"}${size(refImg)}` : ref || "REF";
+        curBadge.textContent = tagsOn ? `A · ${curName || cur || "IMAGE"}${size(img)}` : cur || "IMAGE";
         holdLbl.textContent  = ref === "PREV" ? "Hold for Prev" : "Hold for Ref";
+        root.classList.toggle("tags-on", tagsOn);
+        btnTags.classList.toggle("active", tagsOn);
     }
+    // Full screen, like the Video Viewer: the whole viewer, tool bar included. The picture is
+    // refitted once the size has changed (and again on the way out).
+    const btnFull = root.querySelector(".nkd-pv-btn-full");
+    btnFull.addEventListener("click", async () => {
+        const doc = root.ownerDocument;
+        try {
+            if (doc.fullscreenElement === root) await doc.exitFullscreen();
+            else await root.requestFullscreen();
+        } catch { /* a Picture-in-Picture window cannot go full screen */ }
+    });
+    root.ownerDocument.addEventListener("fullscreenchange", () => {
+        btnFull.classList.toggle("active", root.ownerDocument.fullscreenElement === root);
+        requestAnimationFrame(() => root._nkdFit?.());
+    });
+    btnTags.addEventListener("click", () => {
+        tagsOn = !tagsOn;
+        localStorage.setItem("nkd_pv_tags", tagsOn ? "1" : "0");
+        setRefLabel();
+    });
+    // The size in the tag is the picture's own: refresh it once each one has loaded.
+    img.addEventListener("load", setRefLabel);
+    refImg.addEventListener("load", setRefLabel);
     root._nkdSetRefs = (rUrl, mUrl) => {
         curRef  = rUrl  || null;
         curMask = mUrl  || null;
@@ -1424,24 +1522,79 @@ function createViewerDOM(opts = {}) {
         wrap.setPointerCapture(e.pointerId);
         root.classList.add("panning");
     });
-    const readPixel = (mx, my) => {
+    const toImg = (mx, my) => [Math.floor((mx - tx) / scale), Math.floor((my - ty) / scale)];
+    /** The readout of a box in render pixels (a single pixel is a 1×1 box). Reads the side
+     *  that is actually on screen there: B left of the wipe or while the reference is held. */
+    const describe = (x0, y0, x1, y1, mx, forceRef = null) => {
         const nw = img.naturalWidth, nh = img.naturalHeight;
-        const ix = Math.floor((mx - tx) / scale), iy = Math.floor((my - ty) / scale);
-        if (!nw || ix < 0 || iy < 0 || ix >= nw || iy >= nh) { pxEl.textContent = ""; return; }
-        let rgb = "";
+        x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(nw - 1, x1); y1 = Math.min(nh - 1, y1);
+        if (!nw || x1 < x0 || y1 < y0) return "";
+        const onRef = forceRef ?? (!!curRef && (root.classList.contains("holding-ref") ||
+            (root.classList.contains("cmp-wipe") && mx / wrap.clientWidth < wipeX)));
+        const where = x0 === x1 && y0 === y1 ? `${x0}, ${y0}` : `${x0},${y0}–${x1},${y1} avg`;
         try {
-            if (!pxCtx || pxSrc !== img.src) {
-                const cv = root.ownerDocument.createElement("canvas");
-                cv.width = nw; cv.height = nh;
-                pxCtx = cv.getContext("2d", { willReadFrequently: true });
-                pxCtx.drawImage(img, 0, 0);
-                pxSrc = img.src;
+            const v = sampleBox(onRef ? refImg : img, x0, y0, x1, y1, nw, nh);
+            if (!v) return where;
+            let s = `${where}   ${fmtPx(onRef ? "B" : "A", v)}`;
+            // The 8-bit hex the readout always had, for a single pixel: what a colour picker wants.
+            if (x0 === x1 && y0 === y1) s += `  #${v.slice(0, 3).map(c => Math.round(c * 255).toString(16).padStart(2, "0")).join("")}`;
+            if (curMask) {
+                if (!maskImg || maskImg.dataset.src !== curMask) {
+                    maskImg = new Image(); maskImg.crossOrigin = "anonymous";
+                    maskImg.dataset.src = curMask; maskImg.src = curMask;
+                }
+                const m = sampleBox(maskImg, x0, y0, x1, y1, nw, nh);
+                if (m) s += `  M ${m[0].toFixed(3)}`;
             }
-            const [r, g, b] = pxCtx.getImageData(ix, iy, 1, 1).data;
-            rgb = `  ${r} ${g} ${b}  #${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
-        } catch { /* tainted canvas: coordinates only */ }
-        pxEl.textContent = `${ix}, ${iy}${rgb}`;
+            return s;
+        } catch { return where; /* tainted canvas: coordinates only */ }
     };
+    /** Side by side: the right half is the reference, drawn one half-width over. */
+    const sheetSide = (mx) => root.classList.contains("cmp-sheet") && !root.classList.contains("holding-ref") && !!curRef
+        ? mx >= wrap.clientWidth / 2 : null;
+    const readPixel = (mx, my) => {
+        const right = sheetSide(mx);
+        const [ix, iy] = toImg(right ? mx - wrap.clientWidth / 2 : mx, my);
+        pxEl.textContent = describe(ix, iy, ix, iy, mx, right);
+    };
+    // Nuke's samplers: Ctrl+click pins one pixel, Ctrl+Shift+drag pins the mean of a box,
+    // Ctrl+right-click drops the pin. The pin stays put while the live readout follows.
+    const pinEl = root.querySelector(".nkd-pv-pin"), regionEl = root.querySelector(".nkd-pv-region");
+    let region = null;
+    const localXY = (e) => { const rc = wrap.getBoundingClientRect(); return [e.clientX - rc.left, e.clientY - rc.top]; };
+    wrap.addEventListener("pointerdown", e => {
+        if (paintOn || !(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (e.button === 2) { pinEl.textContent = ""; regionEl.style.display = "none"; return; }
+        if (e.button !== 0) return;
+        const [mx, my] = localXY(e);
+        if (!e.shiftKey) {
+            const right = sheetSide(mx);
+            const [ix, iy] = toImg(right ? mx - wrap.clientWidth / 2 : mx, my);
+            pinEl.textContent = describe(ix, iy, ix, iy, mx, right);
+            regionEl.style.display = "none";
+            return;
+        }
+        region = { x: mx, y: my, id: e.pointerId };
+        wrap.setPointerCapture(e.pointerId);
+    }, true);
+    wrap.addEventListener("pointermove", e => {
+        if (!region) return;
+        const [mx, my] = localXY(e);
+        Object.assign(regionEl.style, { display: "block", left: Math.min(mx, region.x) + "px", top: Math.min(my, region.y) + "px",
+            width: Math.abs(mx - region.x) + "px", height: Math.abs(my - region.y) + "px" });
+        const right = sheetSide((mx + region.x) / 2), off = right ? wrap.clientWidth / 2 : 0;
+        const [ax, ay] = toImg(Math.min(mx, region.x) - off, Math.min(my, region.y));
+        const [bx, by] = toImg(Math.max(mx, region.x) - off, Math.max(my, region.y));
+        pinEl.textContent = describe(ax, ay, bx, by, (mx + region.x) / 2, right);
+        e.stopImmediatePropagation();
+    }, true);
+    wrap.addEventListener("pointerup", e => {
+        if (!region) return;
+        wrap.releasePointerCapture(region.id); region = null;
+        e.stopImmediatePropagation();
+    }, true);
+    wrap.addEventListener("contextmenu", e => { if (e.ctrlKey || e.metaKey) e.preventDefault(); });
     wrap.addEventListener("pointermove", e => {
         const now = performance.now();
         if (now - pxLast > 40) {
@@ -1670,9 +1823,14 @@ class PopupWin {
      *  says which input it is. PREV / the global slot keep their own names. */
     _badgeLabels() {
         const inputs = app.graph?.getNodeById?.(Number(this.nodeId))?.inputs || [];
-        const named = (n) => { const i = inputs.find(x => x.name === n); return i?.label && i.label !== n ? i.label : null; };
+        const named = (n) => { const i = inputs.find(x => x.name === n); return i?.label && i.label !== n && !/ \([A-D]\)$/.test(i.label) ? i.label : null; };
         const ref = this._refLabel || (this.wiredRef ? named("reference") || "REF" : "REF");
-        return { ref, cur: named("image") || (this._refLabel === "PREV" ? "CURRENT" : "IMAGE") };
+        const node = app.graph?.getNodeById?.(Number(this.nodeId));
+        // Tags name the pictures, not the sockets: the plate / the node each side came from.
+        const refName = this._refLabel === "PREV" ? "previous render"
+            : named("reference") || (this.wiredRef ? sourceName(node, "reference") : null);
+        return { ref, cur: named("image") || (this._refLabel === "PREV" ? "CURRENT" : "IMAGE"),
+                 refName, curName: named("image") || sourceName(node, "image") };
     }
 
     /** `executed` does not fire for a cached node, nor after a reload, but the node still shows

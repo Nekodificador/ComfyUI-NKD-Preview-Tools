@@ -8,6 +8,7 @@
 import { app as comfyApp } from "../comfyRuntime";
 import { findW, hideWidget, mountDomWidget, setWidgetVisible } from "../domHost";
 import { syncLabelWidgets } from "../labels";
+import { sourceName } from "../sourceName";
 import { guardWidgetOrder } from "../schemaGuard";
 import { onRelay, relayMatches, relaysUpstream } from "../livePreview";
 import { ensureStyles } from "../timeline/styles";
@@ -23,6 +24,9 @@ const SCHEMA_VERSION = 2;
 /** Viewer state lives HERE, never in a widget: an input is part of the cache signature
  *  (`CacheKeySetInputSignature`), so toggling loop would re-encode the whole video. */
 const STATE_PROP = "nkdVideoView";
+const FIRST_FRAME_SETTING = "NKD.VideoViewer.FirstFrame";
+/** Every viewer on the page, so changing the numbering setting renumbers them at once. */
+const liveViewers = new Set<VideoViewer>();
 
 /**
  * Naming templates, offered from the CONTEXT MENU rather than a widget.
@@ -104,6 +108,17 @@ function wireNaming(node: any): void {
 export function registerVideoViewer(): void {
   comfyApp.registerExtension({
     name: "NKD.PreviewTools.Video",
+    settings: [{
+      id: FIRST_FRAME_SETTING,
+      name: "First frame number",
+      type: "number",
+      defaultValue: 1001,
+      attrs: { min: 0, step: 1 },
+      category: ["NKD", "Video Viewer", "First frame"],
+      tooltip: "What the first frame is called in every Video Viewer: 1001 is the VFX "
+        + "convention, 0 or 1 an editor's. Only the numbers shown change.",
+      onChange: (v: number) => { for (const viewer of liveViewers) viewer.setFirstFrame(v); },
+    }],
     getNodeMenuItems(node: any) {
       if (node.comfyClass !== NODE_NAME) return [];
       return NAMING_TEMPLATES.map(([label, folder, name]) => ({
@@ -133,6 +148,15 @@ export function registerVideoViewer(): void {
         // A viewer dropped into a graph that already has marks must pick them up.
         requestAnimationFrame(syncLabelWidgets);
         const viewer = new VideoViewer(node.properties?.[STATE_PROP]);
+        node.__nkdViewer = viewer;
+        liveViewers.add(viewer);
+        viewer.setFirstFrame(comfyApp.extensionManager?.setting?.get?.(FIRST_FRAME_SETTING) ?? 1001);
+        const configured = node.onConfigure;
+        node.onConfigure = function (this: any) {
+          const r = configured?.apply(this, arguments as any);
+          viewer.applyState(this.properties?.[STATE_PROP]);
+          return r;
+        };
         // The saved stretch: set on the scrub bar, kept in a hidden widget because it
         // changes what gets written (an input), unlike the rest of the viewer state.
         const trimW = findW(node, "trim");
@@ -147,6 +171,9 @@ export function registerVideoViewer(): void {
             return r;
           };
         }
+        // The reference wired into the node names itself; the global slot is just "reference".
+        viewer.nameOf = (side) => sourceName(node,
+          { a: "images", b: "reference", c: "compare_c", d: "compare_d" }[side]);
         viewer.onState = (s) => {
           node.properties = node.properties || {};
           node.properties[STATE_PROP] = s;
@@ -188,6 +215,7 @@ export function registerVideoViewer(): void {
         const origRemoved = node.onRemoved;
         node.onRemoved = function (this: any) {
           offRelay();
+          liveViewers.delete(viewer);
           viewer.destroy();
           mounted.release();
           origRemoved?.apply(this, arguments as any);

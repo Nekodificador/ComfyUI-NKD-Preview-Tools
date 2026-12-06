@@ -18,7 +18,7 @@ import { projectChip, shareCopy } from "../projects";
 import { trackedChip } from "../labels";
 import { type RelayFeed, type RelayStep, drawSteps, relayMediaUrl, stepAtX, stepText } from "../livePreview";
 
-export type CompareMode = "off" | "wipe" | "difference";
+export type CompareMode = "off" | "wipe" | "difference" | "over" | "sheet";
 /** always: sound on. hover: only while the pointer is over the viewer (the default — a
  *  graph with several looping viewers would otherwise talk over itself). muted: never. */
 export type SoundMode = "always" | "hover" | "muted";
@@ -28,7 +28,9 @@ const SOUND_UI: Record<SoundMode, [string, string]> = {
   always: ["pi pi-volume-up", "Sound always on — click: muted"],
   muted: ["pi pi-volume-off", "Muted — click: sound only on hover"],
 };
-const COMPARE_ORDER: CompareMode[] = ["off", "wipe", "difference"];
+const COMPARE_ORDER: CompareMode[] = ["off", "wipe", "difference", "over", "sheet"];
+/** Blend modes for "over": the CSS names, which are also what a compositor calls them. */
+const OVER_BLENDS = ["normal", "screen", "multiply", "overlay", "soft-light", "difference", "lighten", "darken"];
 
 /**
  * How far the reference may drift from the current clip before it is nudged.
@@ -64,6 +66,8 @@ export interface VideoInfo {
   /** The reference WIRED into the node, already encoded to something seekable. Absent
    *  when nothing is connected, in which case the global slot stands in. */
   reference?: MediaRef | null;
+  /** C and D of the side-by-side mosaic, null where not wired. */
+  compare?: (MediaRef | null)[];
   /** The `_labeled` review copy (always h264/mp4), when any widgets are tracked. */
   labeled?: MediaRef | null;
   /** What the player plays instead of the render: the whole clip while a trim is set,
@@ -95,6 +99,26 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   parent?.appendChild(node);
   return node;
 };
+
+/** What each bar button says in full screen, where the bar becomes a labelled panel on top.
+ *  Keyed by its icon; the key is the shortcut, when it has one. */
+const FS_LABELS: Record<string, [string, string?]> = {
+  "pi-play": ["Play", "Space"], "pi-step-backward": ["Prev", "←"], "pi-step-forward": ["Next", "→"],
+  "pi-replay": ["Loop"], "pi-volume-down": ["Sound"], "pi-window-maximize": ["Exit", "Esc"],
+  "pi-external-link": ["Float"], "pi-arrows-h": ["Compare", "C"], "pi-hashtag": ["Counter"],
+  "pi-info-circle": ["Tags"], "pi-bookmark": ["Use as ref"], "pi-tag": ["Labels"],
+  "pi-chart-line": ["Steps"], "pi-download": ["Save", "⇧ as seen"], "pi-share-alt": ["Share"],
+};
+
+/** Every shortcut of the viewer, for the "?" panel shown in full screen. */
+const SHORTCUTS: [string, string][] = [
+  ["Space", "play / pause"], ["← →", "one frame (Shift: 10)"], ["J K L", "shuttle back / stop / forward"],
+  ["Home End", "first / last frame"], ["I O", "in / out of the saved stretch"],
+  ["C", "compare mode: wipe, difference, over, side by side"], ["B (hold)", "the reference whole"],
+  ["drag", "move the wipe"], ["F / Esc", "full screen / leave it"],
+  ["Ctrl+click", "pin a pixel"], ["Ctrl+Shift+drag", "pin the average of a box"],
+  ["Ctrl+right-click", "drop the pin"], ["Shift+click Save", "the clip as you see it (mp4)"],
+];
 
 function button(parent: HTMLElement, icon: string, title: string,
                 onClick: () => void): HTMLButtonElement {
@@ -145,8 +169,39 @@ export class VideoViewer {
   /** The before/after layer: a second `<video>` stacked over the first. */
   private readonly refVideo: HTMLVideoElement;
   private readonly divider: HTMLElement;
+  /** Which clip is which: a tag on each side of the compare (name · size · length). */
+  private readonly tagA: HTMLElement;
+  private readonly tagB: HTMLElement;
+  private showTags = false;
+  /** Pixel readout under the pointer, and the sample pinned with Ctrl+click /
+   *  Ctrl+Shift+drag (Nuke's samplers). */
+  private readonly pxLine: HTMLElement;
+  private readonly pinLine: HTMLElement;
+  private readonly dims: HTMLElement;
+  private readonly region: HTMLElement;
+  private readonly pxCanvas = document.createElement("canvas");
+  /** VFX numbering: the number the FIRST frame shows (1001 in a VFX shot), set for every
+   *  viewer in Settings → NKD. Display only — trim, seeks and saves stay 0-based. */
+  firstFrame = 0;
+  private readonly frameInput: HTMLInputElement;
+  /** Big frame counter over the picture, for checking cadence by eye. */
+  private showCounter = false;
+  private readonly counter: HTMLElement;
+  private readonly counterBtn: HTMLButtonElement;
+  private readonly tagsBtn: HTMLButtonElement;
+  /** Names the render ("a") and the reference ("b") the way the graph does; set by the
+   *  node, which is the one that can see its own wiring. */
+  nameOf: ((side: "a" | "b" | "c" | "d") => string | null) | null = null;
+  /** C and D: two more takes, only on screen in the side-by-side mosaic (2×2). */
+  private readonly extras: { video: HTMLVideoElement; tag: HTMLElement; side: "c" | "d" }[];
   private readonly compareBtn: HTMLButtonElement;
   private compare: CompareMode = "off";
+  /** "over": B laid on A with a blend mode and an opacity, the onion skin. */
+  private overBlend = "normal";
+  private overOpacity = 0.5;
+  private readonly overCtl: HTMLElement;
+  private readonly overSel: HTMLSelectElement;
+  private readonly overRange: HTMLInputElement;
   private wipe = 0.5;                    // 0..1, how much of the reference is showing
   private holding = false;               // hold B: reference full-frame
   private hasRef = false;
@@ -185,11 +240,13 @@ export class VideoViewer {
   /** Persisted on the node, not in a widget: what the viewer is doing does not change what
    *  the graph produces, and an input would re-encode the video on every toggle. */
   onState: ((s: { loop: boolean; sound: SoundMode; compare: CompareMode;
-                  wipe: number; labels?: boolean }) => void) | null = null;
+                  wipe: number; labels?: boolean; tags?: boolean;
+                  counter?: boolean; overBlend?: string; overOpacity?: number }) => void) | null = null;
   onHeightChange: (() => void) | null = null;
 
   constructor(state?: { loop?: boolean; muted?: boolean; sound?: SoundMode; compare?: CompareMode;
-                        wipe?: number; labels?: boolean }) {
+                        wipe?: number; labels?: boolean; tags?: boolean;
+                        counter?: boolean }) {
     this.root = el("div", "nkd-tl nkd-vid");
     this.root.tabIndex = 0;                    // keys only while the viewer has focus
 
@@ -213,7 +270,33 @@ export class VideoViewer {
     this.refVideo.playsInline = true;
     this.refVideo.muted = true;          // the mix you judge is the current clip's
     this.refVideo.preload = "auto";
+    this.extras = (["c", "d"] as const).map((side) => {
+      const video = el("video", `nkd-vid-el nkd-vid-ref nkd-vid-${side}`, this.stage);
+      Object.assign(video, { playsInline: true, muted: true, preload: "auto" });
+      video.style.display = "none";
+      return { video, side, tag: el("div", `nkd-vid-tag nkd-vid-tag-${side}`, this.stage) };
+    });
     this.divider = el("div", "nkd-vid-divider", this.stage);
+    this.tagA = el("div", "nkd-vid-tag", this.stage);
+    this.tagB = el("div", "nkd-vid-tag nkd-vid-tag-b", this.stage);
+    this.region = el("div", "nkd-vid-region", this.stage);
+    // Top-left, as in the Popup Preview: "?" with the shortcuts, then the picture's size and
+    // the pixel under the pointer.
+    const help = el("div", "nkd-vid-help", this.stage);
+    help.appendChild(el("i", "pi pi-question"));
+    const sheet = el("div", "nkd-vid-help-panel", help);
+    for (const [k, what] of SHORTCUTS) {
+      const row = el("div", "", sheet);
+      el("kbd", "", row).textContent = k;
+      row.append(what);
+    }
+    const info = el("div", "nkd-vid-info", this.stage);
+    this.dims = el("span", "", info);
+    this.pxLine = el("span", "nkd-vid-px", info);
+    this.pinLine = el("span", "nkd-vid-pin", info);
+    this.counter = el("div", "nkd-vid-counter", this.stage);
+    this.showCounter = !!state?.counter;
+    this.showTags = !!state?.tags;
     this.compare = state?.compare ?? "off";
     if (typeof state?.wipe === "number") this.wipe = state.wipe;
 
@@ -239,8 +322,31 @@ export class VideoViewer {
       "Float in its own window — drag it to a second monitor",
       () => void this.togglePopout());
     this.compareBtn = button(bar, "pi pi-arrows-h",
-      "Compare against the reference: off / wipe / difference (C). Hold B to see it whole.",
+      "Compare against the reference: off / wipe / difference / over / side by side (C). "
+      + "Hold B to see it whole.",
       () => this.cycleCompare());
+    // Over's own controls, only shown in that mode.
+    this.overCtl = el("span", "nkd-vid-over", bar);
+    this.overSel = el("select", "nkd-vid-over-sel", this.overCtl);
+    this.overSel.title = "How the reference is laid over the render";
+    for (const b of OVER_BLENDS) this.overSel.add(new Option(b, b));
+    this.overRange = el("input", "nkd-vid-over-op", this.overCtl);
+    Object.assign(this.overRange, { type: "range", min: "0", max: "100", title: "Reference opacity" });
+    this.overSel.addEventListener("change", () => { this.overBlend = this.overSel.value; this.applyCompare(); this.pushState(); });
+    this.overRange.addEventListener("input", () => { this.overOpacity = +this.overRange.value / 100; this.applyCompare(); });
+    this.overRange.addEventListener("change", () => this.pushState());
+    this.counterBtn = button(bar, "pi pi-hashtag",
+      "Big frame counter over the picture, to check the cadence by eye", () => {
+        this.showCounter = !this.showCounter;
+        this.draw();
+        this.pushState();
+      });
+    this.tagsBtn = button(bar, "pi pi-info-circle",
+      "Name each side: which clip it is, its size and its length", () => {
+        this.showTags = !this.showTags;
+        this.syncTags();
+        this.pushState();
+      });
     button(bar, "pi pi-bookmark", "Use this render as the reference", () => {
       void this.setAsReference();
     });
@@ -259,14 +365,57 @@ export class VideoViewer {
     this.stepsBtn.style.display = "none";    // only once a relay upstream has reported
     // A real <a download>: no fetch, no blob, and the browser's own save dialog.
     this.link = el("a", "nkd-tl-btn", bar);
-    this.link.title = "Save a copy";
+    this.link.title = "Save a copy — Shift+click: save the clip as you see it (compare, tags, counter)";
     this.link.appendChild(el("i", "pi pi-download"));
+    this.link.addEventListener("click", (e) => {
+      if (!e.shiftKey) return;           // a plain click downloads the render, as always
+      e.preventDefault();
+      e.stopPropagation();
+      void this.saveView();
+    });
     button(bar, "pi pi-share-alt", "Save a copy without the workflow inside (_share), to post it",
       () => void this.shareClean());
     this.chip = projectChip(bar);
     // Every mark in the graph, listed here so untracking never means hunting the node.
     this.labelsChip = trackedChip(bar);
 
+    // Type a frame number and press Enter to go there — in the numbering on screen.
+    this.frameInput = el("input", "nkd-vid-frame", bar);
+    this.frameInput.title = "Current frame — type one and press Enter to jump";
+    this.frameInput.addEventListener("keydown", (e) => {
+      e.stopPropagation();          // digits are the viewer's, not the graph's
+      if (e.key === "Enter") {
+        const n = parseInt(this.frameInput.value, 10);
+        if (Number.isFinite(n)) { this.video.pause(); this.seekFrame(n - this.firstFrame); }
+        this.frameInput.blur();
+      } else if (e.key === "Escape") this.frameInput.blur();
+    });
+    this.frameInput.addEventListener("blur", () => this.draw());
+    bar.insertBefore(this.frameInput, this.loopBtn);   // beside the frame-step buttons
+    // Full screen turns the bar into a labelled panel on top (CSS): name + key per button,
+    // and a "?" with every shortcut. Off full screen the labels stay hidden: the node is small.
+    for (const b of Array.from(bar.children) as HTMLElement[]) {
+      const icon = b.querySelector("i")?.className.split(" ").find((c) => c in FS_LABELS);
+      if (!icon) continue;
+      const [name, key] = FS_LABELS[icon];
+      const lbl = el("span", "nkd-vid-lbl", b);
+      lbl.textContent = name;
+      if (key) el("kbd", "", lbl).textContent = key;
+    }
+    // Islands, as in the Popup Preview: what plays, what is compared, how it is seen, and
+    // what is written out. Built from the buttons above, so their order there stays free.
+    const island = (cls: string, ...items: (Element | null | undefined)[]) => {
+      const box = el("span", `nkd-vid-island ${cls}`, bar);
+      for (const it of items) if (it) box.appendChild(it);
+      return box;
+    };
+    const byIcon = (icon: string) => bar.querySelector(`:scope > * > i.${icon}`)?.parentElement;
+    island("nkd-vid-island-play", this.playBtn, byIcon("pi-step-backward"), byIcon("pi-step-forward"),
+      this.frameInput, this.loopBtn, this.muteBtn);
+    island("nkd-vid-island-cmp", this.compareBtn, this.overCtl, this.tagsBtn, byIcon("pi-bookmark"),
+      this.labelsBtn, this.stepsBtn);
+    island("nkd-vid-island-view", this.counterBtn, byIcon("pi-window-maximize"), byIcon("pi-external-link"));
+    island("nkd-vid-island-out", this.link, byIcon("pi-share-alt"), this.chip.el, this.labelsChip.el);
     this.status = el("div", "nkd-tl-status", bar);
     this.status.textContent = "no video yet";
 
@@ -302,6 +451,8 @@ export class VideoViewer {
     this.syncStepsBtn();
     this.ref = ref;
     this.info = info;
+    this.dims.textContent = `${info.width} × ${info.height} px`;
+    this.syncTags();
     this.stripKey = "";                 // a new source invalidates the cached filmstrip
     this.want = -1;
     this.seeking = false;
@@ -357,6 +508,11 @@ export class VideoViewer {
     this.syncButtons();
     this.draw();
     // A fresh render is the "after"; the reference may have been set since the last run.
+    this.extras.forEach((x, i) => {
+      const r = info.compare?.[i];
+      if (r) { const url = viewUrl(r); if (x.video.src !== url) x.video.src = url; }
+      else if (x.video.src) { x.video.removeAttribute("src"); x.video.load(); }
+    });
     this.wired = info.reference ?? null;
     if (this.wired) this.showReference(this.wired);
     else if (this.compare !== "off") void this.loadReference();
@@ -532,18 +688,83 @@ export class VideoViewer {
     const on = this.compare !== "off" && this.hasRef;
     const showing = on || (this.holding && this.hasRef);
     this.refVideo.style.display = showing ? "" : "none";
-    this.refVideo.style.mixBlendMode = on && this.compare === "difference"
-      ? "difference" : "normal";
-    // Holding B shows the reference whole; otherwise the wipe clips it from the right.
-    const clip = this.holding || this.compare === "difference"
-      ? "none" : `inset(0 ${(1 - this.wipe) * 100}% 0 0)`;
-    this.refVideo.style.clipPath = clip;
+    const mode = this.holding ? "hold" : on ? this.compare : "off";
+    this.refVideo.style.mixBlendMode = mode === "difference" ? "difference"
+      : mode === "over" ? this.overBlend : "normal";
+    this.refVideo.style.opacity = mode === "over" ? `${this.overOpacity}` : "";
+    // Holding B shows the reference whole; the wipe clips it from the right.
+    this.refVideo.style.clipPath = mode === "wipe" ? `inset(0 ${(1 - this.wipe) * 100}% 0 0)` : "none";
+    // Side by side: A in the left half of the same box, B in the right one.
+    this.stage.classList.toggle("nkd-vid-sheet", mode === "sheet");
+    // With C or D wired, side by side becomes a 2×2 mosaic: A B over C D.
+    const grid = mode === "sheet" && this.extras.some((x) => !!x.video.getAttribute("src"));
+    this.stage.classList.toggle("nkd-vid-grid", grid);
+    for (const x of this.extras) x.video.style.display = grid && x.video.getAttribute("src") ? "" : "none";
+    this.overCtl.style.display = mode === "over" ? "" : "none";
+    this.overSel.value = this.overBlend;
+    this.overRange.value = `${Math.round(this.overOpacity * 100)}`;
     this.divider.style.display = on && this.compare === "wipe" && !this.holding ? "" : "none";
     this.divider.style.left = `${this.wipe * 100}%`;
     this.compareBtn.classList.toggle("on", this.compare !== "off");
-    (this.compareBtn.firstElementChild as HTMLElement).className =
-      this.compare === "difference" ? "pi pi-clone" : "pi pi-arrows-h";
+    const cmpLbl = this.compareBtn.querySelector(".nkd-vid-lbl");
+    if (cmpLbl?.firstChild) cmpLbl.firstChild.textContent =
+      this.compare === "off" ? "Compare" : this.compare === "sheet" ? "Side by side"
+        : this.compare[0].toUpperCase() + this.compare.slice(1);
+    (this.compareBtn.firstElementChild as HTMLElement).className = {
+      off: "pi pi-arrows-h", wipe: "pi pi-arrows-h", difference: "pi pi-clone",
+      over: "pi pi-images", sheet: "pi pi-th-large",
+    }[this.compare];
     if (showing) this.syncReference(true);
+    this.syncTags();
+  }
+
+  /** Mean of a box of the frame on screen (corners as 0..1 fractions), as the readout line:
+   *  position, RGB 0..1 and Rec.709 luminance. Empty when the frame cannot be read. */
+  private sampleText(v: HTMLVideoElement, side: string, a: number[], b: number[]): string {
+    const W = v.videoWidth, H = v.videoHeight;
+    if (!W || !H || v.readyState < 2) return "";
+    const clamp = (x: number, m: number) => Math.max(0, Math.min(m - 1, Math.floor(x * m)));
+    const x0 = clamp(a[0], W), y0 = clamp(a[1], H), x1 = clamp(b[0], W), y1 = clamp(b[1], H);
+    // ponytail: boxes are averaged from a copy at most 256 px across; enough for a mean.
+    const w = Math.min(256, x1 - x0 + 1), h = Math.min(256, y1 - y0 + 1);
+    const c = this.pxCanvas;
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return "";
+    try {
+      ctx.drawImage(v, x0, y0, x1 - x0 + 1, y1 - y0 + 1, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data, m = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) { m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; }
+      const n = d.length / 4 * 255, [r, g, bl] = m.map((s) => s / n);
+      const where = x0 === x1 && y0 === y1 ? `${x0}, ${y0}` : `${x0},${y0}–${x1},${y1} avg`;
+      return `${where}   ${side}  ${r.toFixed(3)} ${g.toFixed(3)} ${bl.toFixed(3)}` +
+        `  L ${((0.2126 * r + 0.7152 * g + 0.0722 * bl) * 100).toFixed(1)}%`;
+    } catch {
+      return "";      // a cross-origin frame cannot be read back
+    }
+  }
+
+  /** A for the render, B for the reference — B only while the reference is on screen. */
+  syncTags(): void {
+    this.tagsBtn.classList.toggle("on", this.showTags);
+    const refShown = this.refVideo.style.display !== "none";
+    const i = this.info;
+    const a = [`A · ${this.nameOf?.("a") || "render"}`];
+    if (i) a.push(`${i.width}×${i.height}`, `${i.frame_count} f`);
+    const r = this.refVideo;
+    const b = [`B · ${this.nameOf?.("b") || "reference"}`];
+    if (r.videoWidth) b.push(`${r.videoWidth}×${r.videoHeight}`);
+    if (i && Number.isFinite(r.duration)) b.push(`${Math.round(r.duration * i.fps)} f`);
+    this.tagA.textContent = a.join(" · ");
+    this.tagB.textContent = b.join(" · ");
+    this.tagA.style.display = this.showTags && !(this.holding && refShown) ? "" : "none";
+    this.tagB.style.display = this.showTags && refShown ? "" : "none";
+    for (const x of this.extras) {
+      const v = x.video, parts = [`${x.side.toUpperCase()} · ${this.nameOf?.(x.side) || x.side}`];
+      if (v.videoWidth) parts.push(`${v.videoWidth}×${v.videoHeight}`);
+      x.tag.textContent = parts.join(" · ");
+      x.tag.style.display = this.showTags && v.style.display !== "none" ? "" : "none";
+    }
   }
 
   /**
@@ -554,15 +775,17 @@ export class VideoViewer {
    * is what would turn a smooth comparison into a slideshow.
    */
   private syncReference(force = false): void {
-    if (this.refVideo.style.display === "none" || this.refVideo.readyState < 1) return;
-    const t = this.video.currentTime;
-    if (force || Math.abs(this.refVideo.currentTime - t) > REF_DRIFT_S) {
-      try { this.refVideo.currentTime = t; } catch { /* not seekable yet */ }
-    }
-    if (this.video.paused && !this.refVideo.paused) this.refVideo.pause();
-    else if (!this.video.paused && this.refVideo.paused) {
-      this.refVideo.playbackRate = this.video.playbackRate;
-      void this.refVideo.play().catch(() => {});
+    for (const f of [this.refVideo, ...this.extras.map((x) => x.video)]) {
+      if (f.style.display === "none" || f.readyState < 1) continue;
+      const t = this.video.currentTime;
+      if (force || Math.abs(f.currentTime - t) > REF_DRIFT_S) {
+        try { f.currentTime = t; } catch { /* not seekable yet */ }
+      }
+      if (this.video.paused && !f.paused) f.pause();
+      else if (!this.video.paused && f.paused) {
+        f.playbackRate = this.video.playbackRate;
+        void f.play().catch(() => {});
+      }
     }
   }
 
@@ -612,6 +835,49 @@ export class VideoViewer {
     };
     this.popout = await openPopout(this.root, "😺NKD Video Viewer / Saver", restore);
     if (!this.popout) this.flash("the browser refused a floating window");
+  }
+
+  /**
+   * The clip as it is on screen, as an mp4: the compare mode with its settings (wipe, blend,
+   * opacity, side by side at double width, or B while held), plus the tags and the frame
+   * counter when they are on. Composed frame by frame on the server (`/nkd/video/view_export`)
+   * so no frame is dropped, then downloaded like the render.
+   */
+  private async saveView(): Promise<void> {
+    if (!this.shown || !this.playable) { this.flash("nothing to save yet"); return; }
+    const refShown = this.refVideo.style.display !== "none" && !!this.refVideo.currentSrc;
+    const grid = this.stage.classList.contains("nkd-vid-grid") && !this.holding;
+    const mode = grid ? "sheet" : !refShown ? "off" : this.holding ? "hold" : this.compare;
+    const item = (v: HTMLVideoElement) => {
+      if (v.style.display === "none" || !v.currentSrc) return null;
+      const q = new URL(v.currentSrc).searchParams;
+      return { filename: q.get("filename") || "", subfolder: q.get("subfolder") || "", type: q.get("type") || "temp" };
+    };
+    const b = item(this.refVideo);
+    const extras = grid ? this.extras.map((x) => item(x.video)) : [];
+    const tagOn = (t: HTMLElement) => this.showTags && t.style.display !== "none" ? t.textContent || "" : "";
+    this.flash("building the clip as you see it…");
+    try {
+      const res = await api.fetchApi("/nkd/video/view_export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          a: this.shown, b, extras, mode, wipe: this.wipe, blend: this.overBlend, opacity: this.overOpacity,
+          tag_a: tagOn(this.tagA), tag_b: tagOn(this.tagB),
+          tag_c: grid ? tagOn(this.extras[0].tag) : "", tag_d: grid ? tagOn(this.extras[1].tag) : "",
+          counter_from: this.showCounter ? this.firstFrame : null,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const item = await res.json();
+      const link = document.createElement("a");
+      link.href = viewUrl(item);
+      link.download = item.filename;
+      link.click();
+      this.flash(`saved ${item.filename}`);
+    } catch (e) {
+      this.flash(`could not save the view: ${(e as Error).message}`.slice(0, 120));
+    }
   }
 
   private flash(text: string): void {
@@ -793,8 +1059,40 @@ export class VideoViewer {
   private pushState(): void {
     this.onState?.({
       loop: this.video.loop, sound: this.sound,
-      compare: this.compare, wipe: this.wipe, labels: this.showLabels,
+      compare: this.compare, wipe: this.wipe, labels: this.showLabels, tags: this.showTags,
+      counter: this.showCounter,
+      overBlend: this.overBlend, overOpacity: this.overOpacity,
     });
+  }
+
+  /**
+   * The state saved on the node, applied once the node has been CONFIGURED. The constructor
+   * runs in onNodeCreated, before a loaded workflow restores `properties`, so on load it only
+   * ever saw nothing and fell back to the defaults (compare, tags… came back off).
+   */
+  applyState(state: { loop?: boolean; sound?: SoundMode; compare?: CompareMode; wipe?: number;
+                      labels?: boolean; tags?: boolean; counter?: boolean;
+                      overBlend?: string; overOpacity?: number } | undefined): void {
+    this.video.loop = state?.loop !== false;
+    if (state?.sound && SOUND_ORDER.includes(state.sound)) this.sound = state.sound;
+    this.showCounter = !!state?.counter;
+    this.showTags = !!state?.tags;
+    this.showLabels = !!state?.labels;
+    if (typeof state?.wipe === "number") this.wipe = state.wipe;
+    if (state?.overBlend && OVER_BLENDS.includes(state.overBlend)) this.overBlend = state.overBlend;
+    if (typeof state?.overOpacity === "number") this.overOpacity = state.overOpacity;
+    this.compare = state?.compare && COMPARE_ORDER.includes(state.compare) ? state.compare : "off";
+    this.applySound();
+    this.syncButtons();
+    if (this.compare !== "off") void this.loadReference();
+    else this.applyCompare();
+    this.draw();
+  }
+
+  /** The frame numbering, from the NKD setting (0, or a VFX start such as 1001). */
+  setFirstFrame(n: number): void {
+    this.firstFrame = Math.max(0, Math.round(n) || 0);
+    this.draw();
   }
 
   private wire(): void {
@@ -842,6 +1140,9 @@ export class VideoViewer {
       this.syncReference(true);
     });
     this.video.addEventListener("loadedmetadata", () => { this.applySeek(); this.draw(); });
+    this.refVideo.addEventListener("loadedmetadata", () => this.syncTags());
+    for (const x of this.extras) x.video.addEventListener("loadedmetadata", () => this.applyCompare());
+    this.video.addEventListener("progress", () => { if (this.video.paused) this.draw(); });
 
     const at = (e: PointerEvent) => {
       const r = this.scrub.getBoundingClientRect();
@@ -910,6 +1211,77 @@ export class VideoViewer {
       if (which === "in") this.trimIn = 0; else this.trimOut = -1;
       this.emitTrim();
     });
+
+    // Pixel readout. The stage has the clip's aspect, so a fraction of it is a fraction of
+    // the frame. Read from what is on screen there: B left of the wipe, or while held.
+    let live = "", pinned = "", lastPx = 0;
+    let box: { x: number; y: number; id: number } | null = null;
+    const frac = (e: PointerEvent) => {
+      const r = this.stage.getBoundingClientRect();
+      return [(e.clientX - r.left) / Math.max(1, r.width), (e.clientY - r.top) / Math.max(1, r.height)];
+    };
+    const showPx = () => {
+      this.pxLine.textContent = live;
+      this.pinLine.textContent = pinned;
+    };
+    const readAt = (a: number[], b: number[]) => {
+      const shown = this.refVideo.style.display !== "none";
+      if (this.stage.classList.contains("nkd-vid-grid") && !this.holding) {
+        const cx = (a[0] + b[0]) / 2 >= 0.5 ? 1 : 0, cy = (a[1] + b[1]) / 2 >= 0.5 ? 1 : 0;
+        const cell = [[this.video, "A"], [this.refVideo, "B"], [this.extras[0].video, "C"],
+          [this.extras[1].video, "D"]][cy * 2 + cx] as [HTMLVideoElement, string];
+        const q = (p: number[]) => [0, 1].map((k) =>
+          Math.max(0, Math.min(1, (p[k] - (k ? cy : cx) * 0.5) * 2)));
+        return this.sampleText(cell[0], cell[1], q(a), q(b));
+      }
+      if (shown && !this.holding && this.compare === "sheet") {
+        // Each half holds a whole picture: map the half back to 0..1 of its own clip.
+        const right = (a[0] + b[0]) / 2 >= 0.5;
+        const half = (p: number[]) => [Math.max(0, Math.min(1, (p[0] - (right ? 0.5 : 0)) * 2)), p[1]];
+        return this.sampleText(right ? this.refVideo : this.video, right ? "B" : "A", half(a), half(b));
+      }
+      const onRef = shown &&
+        (this.holding || (this.compare === "wipe" && (a[0] + b[0]) / 2 < this.wipe));
+      return this.sampleText(onRef ? this.refVideo : this.video, onRef ? "B" : "A", a, b);
+    };
+    this.stage.addEventListener("pointerdown", (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.button === 2) { pinned = ""; this.region.style.display = "none"; showPx(); return; }
+      if (e.button !== 0) return;
+      if (!e.shiftKey) { pinned = readAt(frac(e), frac(e)); this.region.style.display = "none"; showPx(); return; }
+      box = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      this.stage.setPointerCapture(e.pointerId);
+    }, true);
+    this.stage.addEventListener("pointermove", (e) => {
+      if (box) {
+        const r = this.stage.getBoundingClientRect(), k = this.stage.offsetWidth / Math.max(1, r.width);
+        Object.assign(this.region.style, {
+          display: "block",
+          left: `${(Math.min(e.clientX, box.x) - r.left) * k}px`, top: `${(Math.min(e.clientY, box.y) - r.top) * k}px`,
+          width: `${Math.abs(e.clientX - box.x) * k}px`, height: `${Math.abs(e.clientY - box.y) * k}px`,
+        });
+        const a = frac({ clientX: Math.min(e.clientX, box.x), clientY: Math.min(e.clientY, box.y) } as PointerEvent);
+        const b = frac({ clientX: Math.max(e.clientX, box.x), clientY: Math.max(e.clientY, box.y) } as PointerEvent);
+        pinned = readAt(a, b);
+        showPx();
+        e.stopImmediatePropagation();
+        return;
+      }
+      const now = performance.now();
+      if (now - lastPx < 40) return;
+      lastPx = now;
+      live = readAt(frac(e), frac(e));
+      showPx();
+    }, true);
+    this.stage.addEventListener("pointerup", (e) => {
+      if (!box) return;
+      this.stage.releasePointerCapture(box.id);
+      box = null;
+      e.stopImmediatePropagation();
+    }, true);
+    this.stage.addEventListener("pointerleave", () => { live = ""; showPx(); });
+    this.stage.addEventListener("contextmenu", (e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); });
 
     // Dragging the divider. On the STAGE, not the divider itself: a 2 px line is a
     // miserable drag target, and grabbing anywhere in the picture is what an A/B slider
@@ -1119,6 +1491,14 @@ export class VideoViewer {
       ctx.fillStyle = "rgba(74,180,255,0.20)";
       ctx.fillRect(0, 0, px, SCRUB_H);
       if (this.trimmable) this.drawTrim(ctx, w);
+      // What the browser already holds, as a green line along the bottom (Nuke's cache bar).
+      const b = this.video.buffered, dur = this.video.duration;
+      if (dur > 0) {
+        ctx.fillStyle = "rgba(76,214,120,0.85)";
+        for (let i = 0; i < b.length; i++) {
+          ctx.fillRect(b.start(i) / dur * w, SCRUB_H - 2, (b.end(i) - b.start(i)) / dur * w, 2);
+        }
+      }
       ctx.fillStyle = "#4ab4ff";
       ctx.fillRect(Math.round(px) - 1, 0, 2, SCRUB_H);
     } else {
@@ -1138,9 +1518,15 @@ export class VideoViewer {
       ? ` · ${this.video.playbackRate}x` : "";
     const [ta, tb] = this.range;
     const trimNote = this.trimmable && (ta > 0 || tb < this.lastFrame)
-      ? ` · saves ${ta}–${tb} (${tb - ta + 1} f)` : "";
+      ? ` · saves ${ta + this.firstFrame}–${tb + this.firstFrame} (${tb - ta + 1} f)` : "";
+    const f0 = this.firstFrame, cur = this.frame + f0;
+    this.counter.style.display = this.showCounter && this.playable ? "" : "none";
+    this.counter.textContent = `${cur}`;
+    this.counterBtn.classList.toggle("on", this.showCounter);
+    this.frameInput.style.display = this.playable ? "" : "none";
+    if (this.frameInput !== document.activeElement) this.frameInput.value = `${cur}`;
     this.status.textContent = this.playable
-      ? `f ${this.frame} / ${info.frame_count - 1} · ${info.fps.toFixed(2)} fps · `
+      ? `${f0}–${info.frame_count - 1 + f0} · ${info.fps.toFixed(2)} fps · `
         + `${info.width}x${info.height} · ${humanSize(info.size)}${rate}${trimNote}`
       : `${info.frame_count} frames · ${info.width}x${info.height} · ${humanSize(info.size)}`;
   }

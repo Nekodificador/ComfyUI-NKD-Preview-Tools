@@ -4196,17 +4196,44 @@ const CSS = `
 /* A/B compare. The reference is a second <video> stacked on top and clipped back, so the
    composite is the browser's, not an approximation. */
 .nkd-vid-ref { z-index: 1; pointer-events: none; }
+.nkd-vid-region {
+  position: absolute; z-index: 3; display: none; pointer-events: none;
+  border: 1px dashed #ffd166; background: rgba(255,209,102,0.08);
+}
+.nkd-vid-counter {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2;
+  pointer-events: none; color: rgba(255,255,255,0.9); font: 600 clamp(18px, 9cqw, 64px)/1 monospace;
+  text-shadow: 0 0 6px #000, 0 0 2px #000;
+}
+.nkd-vid-stage { container-type: inline-size; }
+.nkd-vid-frame {
+  width: 52px; height: 22px; box-sizing: border-box; padding: 0 4px; text-align: right;
+  background: #252830; border: 1px solid #3a3d46; border-radius: 4px; color: #c8d0e0;
+  font: 11px monospace;
+}
+.nkd-vid-frame:focus { outline: none; border-color: #4ab4ff; }
+.nkd-vid-sheet .nkd-vid-el:not(.nkd-vid-ref) { width: 50%; }
+.nkd-vid-sheet .nkd-vid-ref { left: 50%; width: 50%; }
+.nkd-vid-grid .nkd-vid-el { width: 50% !important; height: 50%; }
+.nkd-vid-grid .nkd-vid-c { top: 50%; left: 0; }
+.nkd-vid-grid .nkd-vid-d { top: 50%; left: 50%; }
+.nkd-vid-over { display: inline-flex; align-items: center; gap: 4px; }
+.nkd-vid-over-sel {
+  height: 22px; background: #252830; border: 1px solid #3a3d46; border-radius: 4px;
+  color: #c8d0e0; font: 11px system-ui, sans-serif;
+}
+.nkd-vid-over-op { width: 70px; }
+/* Same divider as the Popup Preview: a white line with a white grip in the middle. */
 .nkd-vid-divider {
-  position: absolute; top: 0; bottom: 0; width: 2px; z-index: 2;
-  background: #4ab4ff; box-shadow: 0 0 6px rgba(0,0,0,0.6);
+  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; z-index: 2;
+  background: rgba(255,255,255,0.85); box-shadow: 0 0 6px rgba(0,0,0,0.6);
   pointer-events: none;
 }
-.nkd-vid-divider::before, .nkd-vid-divider::after {
-  content: ""; position: absolute; left: 50%; transform: translateX(-50%);
-  border: 5px solid transparent;
+.nkd-vid-divider::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: #fff; box-shadow: 0 0 6px rgba(0,0,0,0.6);
 }
-.nkd-vid-divider::before { top: 50%; margin-top: -14px; border-bottom-color: #4ab4ff; }
-.nkd-vid-divider::after { top: 50%; margin-top: 4px; border-top-color: #4ab4ff; }
 
 /* Full screen: the whole widget goes, so the transport and the compare controls come with
    it. The picture takes whatever is left and letterboxes itself.
@@ -4274,6 +4301,81 @@ const CSS = `
   width: max-content;      /* content-sized, so offsetWidth is the intrinsic row width */
   max-width: none;
 }
+/* ── The Popup Preview's look, for the Video Viewer ──────────────────────────────────
+   Reference: the Popup at full screen (js/popup_preview.js). Same dock, islands, buttons,
+   active state, badges and corner info, so the two viewers read as one tool. */
+.nkd-vid .nkd-vid-bar {
+  background: #13171c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px;
+  padding: 5px 6px; gap: 6px; justify-content: space-between;
+}
+.nkd-vid-island {
+  display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px;
+  background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08);
+}
+.nkd-vid-island .nkd-tl-btn {
+  height: 24px; padding: 0 7px; gap: 6px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #ccc; font: 12px system-ui, sans-serif; white-space: nowrap;
+}
+.nkd-vid-island .nkd-tl-btn:hover { background: rgba(255,255,255,0.08); border-color: transparent; color: #fff; }
+.nkd-vid-island .nkd-tl-btn.on {
+  background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
+}
+.nkd-vid-island .nkd-tl-btn .pi { font-size: 13px; }
+.nkd-vid-island .nkd-vid-frame { height: 22px; background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
+.nkd-vid-island .nkd-vid-over-sel { background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
+.nkd-vid-island-out { margin-left: auto; }
+.nkd-vid .nkd-tl-status { color: rgba(255,255,255,0.35); }
+
+/* Names on the buttons when there is room for them: full screen, as the Popup does. */
+.nkd-vid-lbl { display: none; }
+.nkd-vid:fullscreen .nkd-vid-lbl { display: inline; }
+.nkd-vid:fullscreen .nkd-vid-island .nkd-tl-btn { height: 28px; padding: 0 9px; }
+.nkd-vid-lbl kbd {
+  margin-left: 5px; padding: 0 4px; border-radius: 3px; background: #2c2e36;
+  color: rgba(255,255,255,0.55); font: 10px monospace;
+}
+
+/* Corner: "?" with every shortcut, then size · pixel readout · pinned sample. */
+.nkd-vid-help {
+  position: absolute; top: 8px; left: 8px; z-index: 6; width: 22px; height: 22px;
+  display: flex; align-items: center; justify-content: center; border-radius: 6px; cursor: help;
+  color: rgba(255,255,255,0.55); background: rgba(28,28,28,0.85);
+  border: 1px solid rgba(255,255,255,0.12); opacity: 0.5; transition: opacity 0.25s, color 0.14s;
+}
+.nkd-vid-stage:hover .nkd-vid-help { opacity: 1; }
+.nkd-vid-help:hover { color: #fff; }
+.nkd-vid-help .pi { font-size: 11px; }
+.nkd-vid-help-panel {
+  position: absolute; top: 28px; left: 0; display: none; width: 330px; padding: 10px 12px;
+  border-radius: 8px; background: rgba(18,18,18,0.97); border: 1px solid rgba(255,255,255,0.12);
+  box-shadow: 0 10px 34px rgba(0,0,0,0.55); font: 11px/1.75 system-ui, sans-serif;
+  color: rgba(255,255,255,0.72); cursor: default;
+}
+.nkd-vid-help:hover .nkd-vid-help-panel { display: block; }
+.nkd-vid-help-panel > div { display: grid; grid-template-columns: 118px 1fr; column-gap: 8px; }
+.nkd-vid-help-panel kbd { color: #9fe09f; font-family: monospace; }
+.nkd-vid-info {
+  position: absolute; top: 12px; left: 38px; right: 8px; z-index: 5; display: flex; gap: 10px;
+  pointer-events: none; font: 11px monospace; color: rgba(255,255,255,0.3);
+  white-space: nowrap; overflow: hidden;
+}
+.nkd-vid-px { color: rgba(255,255,255,0.55); }
+.nkd-vid-pin { color: #ffd166; }
+.nkd-vid-pin:not(:empty)::before { content: "pin  "; }
+
+/* Badges: the Popup's. B (the reference) red, A (the render) grey; B on the left and A on the
+   right except side by side, where each sits on its own half. */
+.nkd-vid-tag {
+  position: absolute; top: 40px; right: 8px; z-index: 5; pointer-events: none;
+  max-width: calc(50% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: rgba(40,40,40,0.92); color: #fff; font: bold 11px monospace; letter-spacing: 1px;
+  padding: 4px 9px; border-radius: 4px;
+}
+.nkd-vid-tag-b { right: auto; left: 8px; background: rgba(180,32,48,0.92); }
+.nkd-vid-sheet .nkd-vid-tag:not(.nkd-vid-tag-b) { right: auto; left: 8px; }
+.nkd-vid-sheet .nkd-vid-tag-b { left: calc(50% + 8px); }
+.nkd-vid-tag-c { top: calc(50% + 8px); left: 8px; right: auto; }
+.nkd-vid-tag-d { top: calc(50% + 8px); left: calc(50% + 8px); right: auto; }
 `;
 function ensureStyles() {
   if (document.getElementById(STYLE_ID)) return;
@@ -5151,6 +5253,32 @@ function trackedChip(parent) {
     chips.delete(paint);
   } };
 }
+const MEDIA_FILE = /\.(mp4|mov|webm|mkv|avi|m4v|gif|webp|png|jpe?g|exr|tiff?|dpx)(\s*\[\w+\])?$/i;
+const stem = (value) => value.replace(/\s*\[\w+\]$/, "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+function sourceName(node, inputName) {
+  const graph = node == null ? void 0 : node.graph;
+  const linkOf = (n, name) => {
+    const inputs = ((n == null ? void 0 : n.inputs) || []).filter((i) => i.link != null && (!name || i.name === name));
+    return inputs.map((i) => {
+      var _a, _b, _c;
+      return ((_b = (_a = graph == null ? void 0 : graph.links) == null ? void 0 : _a.get) == null ? void 0 : _b.call(_a, i.link)) ?? ((_c = graph == null ? void 0 : graph.links) == null ? void 0 : _c[i.link]);
+    }).filter(Boolean);
+  };
+  const first = linkOf(node, inputName)[0];
+  if (!first) return null;
+  const direct = graph.getNodeById(first.origin_id);
+  const queue = [direct];
+  const seen = /* @__PURE__ */ new Set();
+  while (queue.length && seen.size < 64) {
+    const n = queue.shift();
+    if (!n || seen.has(n.id)) continue;
+    seen.add(n.id);
+    const file = (n.widgets || []).find((w) => typeof w.value === "string" && MEDIA_FILE.test(w.value));
+    if (file) return stem(file.value);
+    for (const l of linkOf(n)) queue.push(graph.getNodeById(l.origin_id));
+  }
+  return (direct == null ? void 0 : direct.title) || (direct == null ? void 0 : direct.type) || null;
+}
 const feeds = /* @__PURE__ */ new Map();
 const listeners = /* @__PURE__ */ new Set();
 function onRelay(fn) {
@@ -5397,7 +5525,8 @@ const SOUND_UI = {
   always: ["pi pi-volume-up", "Sound always on — click: muted"],
   muted: ["pi pi-volume-off", "Muted — click: sound only on hover"]
 };
-const COMPARE_ORDER = ["off", "wipe", "difference"];
+const COMPARE_ORDER = ["off", "wipe", "difference", "over", "sheet"];
+const OVER_BLENDS = ["normal", "screen", "multiply", "overlay", "soft-light", "difference", "lighten", "darken"];
 const REF_DRIFT_S = 0.25;
 const TRIM_HIT = 7;
 const VP9 = 'video/webm; codecs="vp9"';
@@ -5410,6 +5539,38 @@ const el = (tag, cls, parent) => {
   parent == null ? void 0 : parent.appendChild(node);
   return node;
 };
+const FS_LABELS = {
+  "pi-play": ["Play", "Space"],
+  "pi-step-backward": ["Prev", "←"],
+  "pi-step-forward": ["Next", "→"],
+  "pi-replay": ["Loop"],
+  "pi-volume-down": ["Sound"],
+  "pi-window-maximize": ["Exit", "Esc"],
+  "pi-external-link": ["Float"],
+  "pi-arrows-h": ["Compare", "C"],
+  "pi-hashtag": ["Counter"],
+  "pi-info-circle": ["Tags"],
+  "pi-bookmark": ["Use as ref"],
+  "pi-tag": ["Labels"],
+  "pi-chart-line": ["Steps"],
+  "pi-download": ["Save", "⇧ as seen"],
+  "pi-share-alt": ["Share"]
+};
+const SHORTCUTS = [
+  ["Space", "play / pause"],
+  ["← →", "one frame (Shift: 10)"],
+  ["J K L", "shuttle back / stop / forward"],
+  ["Home End", "first / last frame"],
+  ["I O", "in / out of the saved stretch"],
+  ["C", "compare mode: wipe, difference, over, side by side"],
+  ["B (hold)", "the reference whole"],
+  ["drag", "move the wipe"],
+  ["F / Esc", "full screen / leave it"],
+  ["Ctrl+click", "pin a pixel"],
+  ["Ctrl+Shift+drag", "pin the average of a box"],
+  ["Ctrl+right-click", "drop the pin"],
+  ["Shift+click Save", "the clip as you see it (mp4)"]
+];
 function button(parent, icon, title, onClick) {
   const b = el("button", "nkd-tl-btn", parent);
   b.title = title;
@@ -5458,8 +5619,39 @@ class VideoViewer {
     /** The before/after layer: a second `<video>` stacked over the first. */
     __publicField(this, "refVideo");
     __publicField(this, "divider");
+    /** Which clip is which: a tag on each side of the compare (name · size · length). */
+    __publicField(this, "tagA");
+    __publicField(this, "tagB");
+    __publicField(this, "showTags", false);
+    /** Pixel readout under the pointer, and the sample pinned with Ctrl+click /
+     *  Ctrl+Shift+drag (Nuke's samplers). */
+    __publicField(this, "pxLine");
+    __publicField(this, "pinLine");
+    __publicField(this, "dims");
+    __publicField(this, "region");
+    __publicField(this, "pxCanvas", document.createElement("canvas"));
+    /** VFX numbering: the number the FIRST frame shows (1001 in a VFX shot), set for every
+     *  viewer in Settings → NKD. Display only — trim, seeks and saves stay 0-based. */
+    __publicField(this, "firstFrame", 0);
+    __publicField(this, "frameInput");
+    /** Big frame counter over the picture, for checking cadence by eye. */
+    __publicField(this, "showCounter", false);
+    __publicField(this, "counter");
+    __publicField(this, "counterBtn");
+    __publicField(this, "tagsBtn");
+    /** Names the render ("a") and the reference ("b") the way the graph does; set by the
+     *  node, which is the one that can see its own wiring. */
+    __publicField(this, "nameOf", null);
+    /** C and D: two more takes, only on screen in the side-by-side mosaic (2×2). */
+    __publicField(this, "extras");
     __publicField(this, "compareBtn");
     __publicField(this, "compare", "off");
+    /** "over": B laid on A with a blend mode and an opacity, the onion skin. */
+    __publicField(this, "overBlend", "normal");
+    __publicField(this, "overOpacity", 0.5);
+    __publicField(this, "overCtl");
+    __publicField(this, "overSel");
+    __publicField(this, "overRange");
     __publicField(this, "wipe", 0.5);
     // 0..1, how much of the reference is showing
     __publicField(this, "holding", false);
@@ -5503,6 +5695,7 @@ class VideoViewer {
      *  the graph produces, and an input would re-encode the video on every toggle. */
     __publicField(this, "onState", null);
     __publicField(this, "onHeightChange", null);
+    var _a;
     this.root = el("div", "nkd-tl nkd-vid");
     this.root.tabIndex = 0;
     this.stage = el("div", "nkd-vid-stage", this.root);
@@ -5520,7 +5713,31 @@ class VideoViewer {
     this.refVideo.playsInline = true;
     this.refVideo.muted = true;
     this.refVideo.preload = "auto";
+    this.extras = ["c", "d"].map((side) => {
+      const video = el("video", `nkd-vid-el nkd-vid-ref nkd-vid-${side}`, this.stage);
+      Object.assign(video, { playsInline: true, muted: true, preload: "auto" });
+      video.style.display = "none";
+      return { video, side, tag: el("div", `nkd-vid-tag nkd-vid-tag-${side}`, this.stage) };
+    });
     this.divider = el("div", "nkd-vid-divider", this.stage);
+    this.tagA = el("div", "nkd-vid-tag", this.stage);
+    this.tagB = el("div", "nkd-vid-tag nkd-vid-tag-b", this.stage);
+    this.region = el("div", "nkd-vid-region", this.stage);
+    const help = el("div", "nkd-vid-help", this.stage);
+    help.appendChild(el("i", "pi pi-question"));
+    const sheet = el("div", "nkd-vid-help-panel", help);
+    for (const [k, what] of SHORTCUTS) {
+      const row = el("div", "", sheet);
+      el("kbd", "", row).textContent = k;
+      row.append(what);
+    }
+    const info = el("div", "nkd-vid-info", this.stage);
+    this.dims = el("span", "", info);
+    this.pxLine = el("span", "nkd-vid-px", info);
+    this.pinLine = el("span", "nkd-vid-pin", info);
+    this.counter = el("div", "nkd-vid-counter", this.stage);
+    this.showCounter = !!(state == null ? void 0 : state.counter);
+    this.showTags = !!(state == null ? void 0 : state.tags);
     this.compare = (state == null ? void 0 : state.compare) ?? "off";
     if (typeof (state == null ? void 0 : state.wipe) === "number") this.wipe = state.wipe;
     this.scrub = el("canvas", "nkd-vid-scrub", this.root);
@@ -5549,8 +5766,44 @@ class VideoViewer {
     this.compareBtn = button(
       bar,
       "pi pi-arrows-h",
-      "Compare against the reference: off / wipe / difference (C). Hold B to see it whole.",
+      "Compare against the reference: off / wipe / difference / over / side by side (C). Hold B to see it whole.",
       () => this.cycleCompare()
+    );
+    this.overCtl = el("span", "nkd-vid-over", bar);
+    this.overSel = el("select", "nkd-vid-over-sel", this.overCtl);
+    this.overSel.title = "How the reference is laid over the render";
+    for (const b of OVER_BLENDS) this.overSel.add(new Option(b, b));
+    this.overRange = el("input", "nkd-vid-over-op", this.overCtl);
+    Object.assign(this.overRange, { type: "range", min: "0", max: "100", title: "Reference opacity" });
+    this.overSel.addEventListener("change", () => {
+      this.overBlend = this.overSel.value;
+      this.applyCompare();
+      this.pushState();
+    });
+    this.overRange.addEventListener("input", () => {
+      this.overOpacity = +this.overRange.value / 100;
+      this.applyCompare();
+    });
+    this.overRange.addEventListener("change", () => this.pushState());
+    this.counterBtn = button(
+      bar,
+      "pi pi-hashtag",
+      "Big frame counter over the picture, to check the cadence by eye",
+      () => {
+        this.showCounter = !this.showCounter;
+        this.draw();
+        this.pushState();
+      }
+    );
+    this.tagsBtn = button(
+      bar,
+      "pi pi-info-circle",
+      "Name each side: which clip it is, its size and its length",
+      () => {
+        this.showTags = !this.showTags;
+        this.syncTags();
+        this.pushState();
+      }
     );
     button(bar, "pi pi-bookmark", "Use this render as the reference", () => {
       void this.setAsReference();
@@ -5575,8 +5828,14 @@ class VideoViewer {
     );
     this.stepsBtn.style.display = "none";
     this.link = el("a", "nkd-tl-btn", bar);
-    this.link.title = "Save a copy";
+    this.link.title = "Save a copy — Shift+click: save the clip as you see it (compare, tags, counter)";
     this.link.appendChild(el("i", "pi pi-download"));
+    this.link.addEventListener("click", (e) => {
+      if (!e.shiftKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void this.saveView();
+    });
     button(
       bar,
       "pi pi-share-alt",
@@ -5585,13 +5844,65 @@ class VideoViewer {
     );
     this.chip = projectChip(bar);
     this.labelsChip = trackedChip(bar);
+    this.frameInput = el("input", "nkd-vid-frame", bar);
+    this.frameInput.title = "Current frame — type one and press Enter to jump";
+    this.frameInput.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        const n = parseInt(this.frameInput.value, 10);
+        if (Number.isFinite(n)) {
+          this.video.pause();
+          this.seekFrame(n - this.firstFrame);
+        }
+        this.frameInput.blur();
+      } else if (e.key === "Escape") this.frameInput.blur();
+    });
+    this.frameInput.addEventListener("blur", () => this.draw());
+    bar.insertBefore(this.frameInput, this.loopBtn);
+    for (const b of Array.from(bar.children)) {
+      const icon = (_a = b.querySelector("i")) == null ? void 0 : _a.className.split(" ").find((c) => c in FS_LABELS);
+      if (!icon) continue;
+      const [name, key] = FS_LABELS[icon];
+      const lbl = el("span", "nkd-vid-lbl", b);
+      lbl.textContent = name;
+      if (key) el("kbd", "", lbl).textContent = key;
+    }
+    const island = (cls, ...items) => {
+      const box = el("span", `nkd-vid-island ${cls}`, bar);
+      for (const it of items) if (it) box.appendChild(it);
+      return box;
+    };
+    const byIcon = (icon) => {
+      var _a2;
+      return (_a2 = bar.querySelector(`:scope > * > i.${icon}`)) == null ? void 0 : _a2.parentElement;
+    };
+    island(
+      "nkd-vid-island-play",
+      this.playBtn,
+      byIcon("pi-step-backward"),
+      byIcon("pi-step-forward"),
+      this.frameInput,
+      this.loopBtn,
+      this.muteBtn
+    );
+    island(
+      "nkd-vid-island-cmp",
+      this.compareBtn,
+      this.overCtl,
+      this.tagsBtn,
+      byIcon("pi-bookmark"),
+      this.labelsBtn,
+      this.stepsBtn
+    );
+    island("nkd-vid-island-view", this.counterBtn, byIcon("pi-window-maximize"), byIcon("pi-external-link"));
+    island("nkd-vid-island-out", this.link, byIcon("pi-share-alt"), this.chip.el, this.labelsChip.el);
     this.status = el("div", "nkd-tl-status", bar);
     this.status.textContent = "no video yet";
     this.pathLine = el("div", "nkd-vid-path", this.root);
     this.pathLine.title = "Click to copy the full path";
     this.pathLine.addEventListener("click", () => {
-      var _a;
-      void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(this.pathLine.dataset.full || ""));
+      var _a2;
+      void ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(this.pathLine.dataset.full || ""));
       const was = this.pathLine.textContent;
       this.pathLine.textContent = "copied";
       window.setTimeout(() => {
@@ -5614,6 +5925,8 @@ class VideoViewer {
     this.syncStepsBtn();
     this.ref = ref;
     this.info = info;
+    this.dims.textContent = `${info.width} × ${info.height} px`;
+    this.syncTags();
     this.stripKey = "";
     this.want = -1;
     this.seeking = false;
@@ -5655,6 +5968,17 @@ class VideoViewer {
     this.pathLine.dataset.full = info.path || where;
     this.syncButtons();
     this.draw();
+    this.extras.forEach((x, i) => {
+      var _a2;
+      const r = (_a2 = info.compare) == null ? void 0 : _a2[i];
+      if (r) {
+        const url2 = viewUrl(r);
+        if (x.video.src !== url2) x.video.src = url2;
+      } else if (x.video.src) {
+        x.video.removeAttribute("src");
+        x.video.load();
+      }
+    });
     this.wired = info.reference ?? null;
     if (this.wired) this.showReference(this.wired);
     else if (this.compare !== "off") void this.loadReference();
@@ -5814,14 +6138,82 @@ class VideoViewer {
     const on = this.compare !== "off" && this.hasRef;
     const showing = on || this.holding && this.hasRef;
     this.refVideo.style.display = showing ? "" : "none";
-    this.refVideo.style.mixBlendMode = on && this.compare === "difference" ? "difference" : "normal";
-    const clip = this.holding || this.compare === "difference" ? "none" : `inset(0 ${(1 - this.wipe) * 100}% 0 0)`;
-    this.refVideo.style.clipPath = clip;
+    const mode = this.holding ? "hold" : on ? this.compare : "off";
+    this.refVideo.style.mixBlendMode = mode === "difference" ? "difference" : mode === "over" ? this.overBlend : "normal";
+    this.refVideo.style.opacity = mode === "over" ? `${this.overOpacity}` : "";
+    this.refVideo.style.clipPath = mode === "wipe" ? `inset(0 ${(1 - this.wipe) * 100}% 0 0)` : "none";
+    this.stage.classList.toggle("nkd-vid-sheet", mode === "sheet");
+    const grid = mode === "sheet" && this.extras.some((x) => !!x.video.getAttribute("src"));
+    this.stage.classList.toggle("nkd-vid-grid", grid);
+    for (const x of this.extras) x.video.style.display = grid && x.video.getAttribute("src") ? "" : "none";
+    this.overCtl.style.display = mode === "over" ? "" : "none";
+    this.overSel.value = this.overBlend;
+    this.overRange.value = `${Math.round(this.overOpacity * 100)}`;
     this.divider.style.display = on && this.compare === "wipe" && !this.holding ? "" : "none";
     this.divider.style.left = `${this.wipe * 100}%`;
     this.compareBtn.classList.toggle("on", this.compare !== "off");
-    this.compareBtn.firstElementChild.className = this.compare === "difference" ? "pi pi-clone" : "pi pi-arrows-h";
+    const cmpLbl = this.compareBtn.querySelector(".nkd-vid-lbl");
+    if (cmpLbl == null ? void 0 : cmpLbl.firstChild) cmpLbl.firstChild.textContent = this.compare === "off" ? "Compare" : this.compare === "sheet" ? "Side by side" : this.compare[0].toUpperCase() + this.compare.slice(1);
+    this.compareBtn.firstElementChild.className = {
+      off: "pi pi-arrows-h",
+      wipe: "pi pi-arrows-h",
+      difference: "pi pi-clone",
+      over: "pi pi-images",
+      sheet: "pi pi-th-large"
+    }[this.compare];
     if (showing) this.syncReference(true);
+    this.syncTags();
+  }
+  /** Mean of a box of the frame on screen (corners as 0..1 fractions), as the readout line:
+   *  position, RGB 0..1 and Rec.709 luminance. Empty when the frame cannot be read. */
+  sampleText(v, side, a, b) {
+    const W = v.videoWidth, H = v.videoHeight;
+    if (!W || !H || v.readyState < 2) return "";
+    const clamp = (x, m) => Math.max(0, Math.min(m - 1, Math.floor(x * m)));
+    const x0 = clamp(a[0], W), y0 = clamp(a[1], H), x1 = clamp(b[0], W), y1 = clamp(b[1], H);
+    const w = Math.min(256, x1 - x0 + 1), h = Math.min(256, y1 - y0 + 1);
+    const c = this.pxCanvas;
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return "";
+    try {
+      ctx.drawImage(v, x0, y0, x1 - x0 + 1, y1 - y0 + 1, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data, m = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) {
+        m[0] += d[i];
+        m[1] += d[i + 1];
+        m[2] += d[i + 2];
+      }
+      const n = d.length / 4 * 255, [r, g, bl] = m.map((s) => s / n);
+      const where = x0 === x1 && y0 === y1 ? `${x0}, ${y0}` : `${x0},${y0}–${x1},${y1} avg`;
+      return `${where}   ${side}  ${r.toFixed(3)} ${g.toFixed(3)} ${bl.toFixed(3)}  L ${((0.2126 * r + 0.7152 * g + 0.0722 * bl) * 100).toFixed(1)}%`;
+    } catch {
+      return "";
+    }
+  }
+  /** A for the render, B for the reference — B only while the reference is on screen. */
+  syncTags() {
+    var _a, _b, _c;
+    this.tagsBtn.classList.toggle("on", this.showTags);
+    const refShown = this.refVideo.style.display !== "none";
+    const i = this.info;
+    const a = [`A · ${((_a = this.nameOf) == null ? void 0 : _a.call(this, "a")) || "render"}`];
+    if (i) a.push(`${i.width}×${i.height}`, `${i.frame_count} f`);
+    const r = this.refVideo;
+    const b = [`B · ${((_b = this.nameOf) == null ? void 0 : _b.call(this, "b")) || "reference"}`];
+    if (r.videoWidth) b.push(`${r.videoWidth}×${r.videoHeight}`);
+    if (i && Number.isFinite(r.duration)) b.push(`${Math.round(r.duration * i.fps)} f`);
+    this.tagA.textContent = a.join(" · ");
+    this.tagB.textContent = b.join(" · ");
+    this.tagA.style.display = this.showTags && !(this.holding && refShown) ? "" : "none";
+    this.tagB.style.display = this.showTags && refShown ? "" : "none";
+    for (const x of this.extras) {
+      const v = x.video, parts = [`${x.side.toUpperCase()} · ${((_c = this.nameOf) == null ? void 0 : _c.call(this, x.side)) || x.side}`];
+      if (v.videoWidth) parts.push(`${v.videoWidth}×${v.videoHeight}`);
+      x.tag.textContent = parts.join(" · ");
+      x.tag.style.display = this.showTags && v.style.display !== "none" ? "" : "none";
+    }
   }
   /**
    * Keep the reference on the same MOMENT as the current clip.
@@ -5831,19 +6223,21 @@ class VideoViewer {
    * is what would turn a smooth comparison into a slideshow.
    */
   syncReference(force = false) {
-    if (this.refVideo.style.display === "none" || this.refVideo.readyState < 1) return;
-    const t = this.video.currentTime;
-    if (force || Math.abs(this.refVideo.currentTime - t) > REF_DRIFT_S) {
-      try {
-        this.refVideo.currentTime = t;
-      } catch {
+    for (const f of [this.refVideo, ...this.extras.map((x) => x.video)]) {
+      if (f.style.display === "none" || f.readyState < 1) continue;
+      const t = this.video.currentTime;
+      if (force || Math.abs(f.currentTime - t) > REF_DRIFT_S) {
+        try {
+          f.currentTime = t;
+        } catch {
+        }
       }
-    }
-    if (this.video.paused && !this.refVideo.paused) this.refVideo.pause();
-    else if (!this.video.paused && this.refVideo.paused) {
-      this.refVideo.playbackRate = this.video.playbackRate;
-      void this.refVideo.play().catch(() => {
-      });
+      if (this.video.paused && !f.paused) f.pause();
+      else if (!this.video.paused && f.paused) {
+        f.playbackRate = this.video.playbackRate;
+        void f.play().catch(() => {
+        });
+      }
     }
   }
   /**
@@ -5894,6 +6288,59 @@ class VideoViewer {
     };
     this.popout = await openPopout(this.root, "😺NKD Video Viewer / Saver", restore);
     if (!this.popout) this.flash("the browser refused a floating window");
+  }
+  /**
+   * The clip as it is on screen, as an mp4: the compare mode with its settings (wipe, blend,
+   * opacity, side by side at double width, or B while held), plus the tags and the frame
+   * counter when they are on. Composed frame by frame on the server (`/nkd/video/view_export`)
+   * so no frame is dropped, then downloaded like the render.
+   */
+  async saveView() {
+    if (!this.shown || !this.playable) {
+      this.flash("nothing to save yet");
+      return;
+    }
+    const refShown = this.refVideo.style.display !== "none" && !!this.refVideo.currentSrc;
+    const grid = this.stage.classList.contains("nkd-vid-grid") && !this.holding;
+    const mode = grid ? "sheet" : !refShown ? "off" : this.holding ? "hold" : this.compare;
+    const item = (v) => {
+      if (v.style.display === "none" || !v.currentSrc) return null;
+      const q = new URL(v.currentSrc).searchParams;
+      return { filename: q.get("filename") || "", subfolder: q.get("subfolder") || "", type: q.get("type") || "temp" };
+    };
+    const b = item(this.refVideo);
+    const extras = grid ? this.extras.map((x) => item(x.video)) : [];
+    const tagOn = (t) => this.showTags && t.style.display !== "none" ? t.textContent || "" : "";
+    this.flash("building the clip as you see it…");
+    try {
+      const res = await api.fetchApi("/nkd/video/view_export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          a: this.shown,
+          b,
+          extras,
+          mode,
+          wipe: this.wipe,
+          blend: this.overBlend,
+          opacity: this.overOpacity,
+          tag_a: tagOn(this.tagA),
+          tag_b: tagOn(this.tagB),
+          tag_c: grid ? tagOn(this.extras[0].tag) : "",
+          tag_d: grid ? tagOn(this.extras[1].tag) : "",
+          counter_from: this.showCounter ? this.firstFrame : null
+        })
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const item2 = await res.json();
+      const link = document.createElement("a");
+      link.href = viewUrl(item2);
+      link.download = item2.filename;
+      link.click();
+      this.flash(`saved ${item2.filename}`);
+    } catch (e) {
+      this.flash(`could not save the view: ${e.message}`.slice(0, 120));
+    }
   }
   flash(text) {
     const was = this.pathLine.textContent;
@@ -6077,8 +6524,38 @@ class VideoViewer {
       sound: this.sound,
       compare: this.compare,
       wipe: this.wipe,
-      labels: this.showLabels
+      labels: this.showLabels,
+      tags: this.showTags,
+      counter: this.showCounter,
+      overBlend: this.overBlend,
+      overOpacity: this.overOpacity
     });
+  }
+  /**
+   * The state saved on the node, applied once the node has been CONFIGURED. The constructor
+   * runs in onNodeCreated, before a loaded workflow restores `properties`, so on load it only
+   * ever saw nothing and fell back to the defaults (compare, tags… came back off).
+   */
+  applyState(state) {
+    this.video.loop = (state == null ? void 0 : state.loop) !== false;
+    if ((state == null ? void 0 : state.sound) && SOUND_ORDER.includes(state.sound)) this.sound = state.sound;
+    this.showCounter = !!(state == null ? void 0 : state.counter);
+    this.showTags = !!(state == null ? void 0 : state.tags);
+    this.showLabels = !!(state == null ? void 0 : state.labels);
+    if (typeof (state == null ? void 0 : state.wipe) === "number") this.wipe = state.wipe;
+    if ((state == null ? void 0 : state.overBlend) && OVER_BLENDS.includes(state.overBlend)) this.overBlend = state.overBlend;
+    if (typeof (state == null ? void 0 : state.overOpacity) === "number") this.overOpacity = state.overOpacity;
+    this.compare = (state == null ? void 0 : state.compare) && COMPARE_ORDER.includes(state.compare) ? state.compare : "off";
+    this.applySound();
+    this.syncButtons();
+    if (this.compare !== "off") void this.loadReference();
+    else this.applyCompare();
+    this.draw();
+  }
+  /** The frame numbering, from the NKD setting (0, or a VFX start such as 1001). */
+  setFirstFrame(n) {
+    this.firstFrame = Math.max(0, Math.round(n) || 0);
+    this.draw();
   }
   wire() {
     this.root.addEventListener("pointerenter", () => {
@@ -6133,6 +6610,11 @@ class VideoViewer {
     this.video.addEventListener("loadedmetadata", () => {
       this.applySeek();
       this.draw();
+    });
+    this.refVideo.addEventListener("loadedmetadata", () => this.syncTags());
+    for (const x of this.extras) x.video.addEventListener("loadedmetadata", () => this.applyCompare());
+    this.video.addEventListener("progress", () => {
+      if (this.video.paused) this.draw();
     });
     const at = (e) => {
       var _a;
@@ -6198,6 +6680,93 @@ class VideoViewer {
       if (which === "in") this.trimIn = 0;
       else this.trimOut = -1;
       this.emitTrim();
+    });
+    let live = "", pinned = "", lastPx = 0;
+    let box = null;
+    const frac = (e) => {
+      const r = this.stage.getBoundingClientRect();
+      return [(e.clientX - r.left) / Math.max(1, r.width), (e.clientY - r.top) / Math.max(1, r.height)];
+    };
+    const showPx = () => {
+      this.pxLine.textContent = live;
+      this.pinLine.textContent = pinned;
+    };
+    const readAt = (a, b) => {
+      const shown = this.refVideo.style.display !== "none";
+      if (this.stage.classList.contains("nkd-vid-grid") && !this.holding) {
+        const cx = (a[0] + b[0]) / 2 >= 0.5 ? 1 : 0, cy = (a[1] + b[1]) / 2 >= 0.5 ? 1 : 0;
+        const cell = [
+          [this.video, "A"],
+          [this.refVideo, "B"],
+          [this.extras[0].video, "C"],
+          [this.extras[1].video, "D"]
+        ][cy * 2 + cx];
+        const q = (p) => [0, 1].map((k) => Math.max(0, Math.min(1, (p[k] - (k ? cy : cx) * 0.5) * 2)));
+        return this.sampleText(cell[0], cell[1], q(a), q(b));
+      }
+      if (shown && !this.holding && this.compare === "sheet") {
+        const right = (a[0] + b[0]) / 2 >= 0.5;
+        const half = (p) => [Math.max(0, Math.min(1, (p[0] - (right ? 0.5 : 0)) * 2)), p[1]];
+        return this.sampleText(right ? this.refVideo : this.video, right ? "B" : "A", half(a), half(b));
+      }
+      const onRef = shown && (this.holding || this.compare === "wipe" && (a[0] + b[0]) / 2 < this.wipe);
+      return this.sampleText(onRef ? this.refVideo : this.video, onRef ? "B" : "A", a, b);
+    };
+    this.stage.addEventListener("pointerdown", (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.button === 2) {
+        pinned = "";
+        this.region.style.display = "none";
+        showPx();
+        return;
+      }
+      if (e.button !== 0) return;
+      if (!e.shiftKey) {
+        pinned = readAt(frac(e), frac(e));
+        this.region.style.display = "none";
+        showPx();
+        return;
+      }
+      box = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      this.stage.setPointerCapture(e.pointerId);
+    }, true);
+    this.stage.addEventListener("pointermove", (e) => {
+      if (box) {
+        const r = this.stage.getBoundingClientRect(), k = this.stage.offsetWidth / Math.max(1, r.width);
+        Object.assign(this.region.style, {
+          display: "block",
+          left: `${(Math.min(e.clientX, box.x) - r.left) * k}px`,
+          top: `${(Math.min(e.clientY, box.y) - r.top) * k}px`,
+          width: `${Math.abs(e.clientX - box.x) * k}px`,
+          height: `${Math.abs(e.clientY - box.y) * k}px`
+        });
+        const a = frac({ clientX: Math.min(e.clientX, box.x), clientY: Math.min(e.clientY, box.y) });
+        const b = frac({ clientX: Math.max(e.clientX, box.x), clientY: Math.max(e.clientY, box.y) });
+        pinned = readAt(a, b);
+        showPx();
+        e.stopImmediatePropagation();
+        return;
+      }
+      const now = performance.now();
+      if (now - lastPx < 40) return;
+      lastPx = now;
+      live = readAt(frac(e), frac(e));
+      showPx();
+    }, true);
+    this.stage.addEventListener("pointerup", (e) => {
+      if (!box) return;
+      this.stage.releasePointerCapture(box.id);
+      box = null;
+      e.stopImmediatePropagation();
+    }, true);
+    this.stage.addEventListener("pointerleave", () => {
+      live = "";
+      showPx();
+    });
+    this.stage.addEventListener("contextmenu", (e) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
     });
     let wiping = false;
     const setWipe = (e) => {
@@ -6418,6 +6987,13 @@ class VideoViewer {
       ctx.fillStyle = "rgba(74,180,255,0.20)";
       ctx.fillRect(0, 0, px, SCRUB_H);
       if (this.trimmable) this.drawTrim(ctx, w);
+      const b = this.video.buffered, dur = this.video.duration;
+      if (dur > 0) {
+        ctx.fillStyle = "rgba(76,214,120,0.85)";
+        for (let i = 0; i < b.length; i++) {
+          ctx.fillRect(b.start(i) / dur * w, SCRUB_H - 2, (b.end(i) - b.start(i)) / dur * w, 2);
+        }
+      }
       ctx.fillStyle = "#4ab4ff";
       ctx.fillRect(Math.round(px) - 1, 0, 2, SCRUB_H);
     } else {
@@ -6433,8 +7009,14 @@ class VideoViewer {
     }
     const rate = this.video.playbackRate !== 1 && !this.video.paused ? ` · ${this.video.playbackRate}x` : "";
     const [ta, tb] = this.range;
-    const trimNote = this.trimmable && (ta > 0 || tb < this.lastFrame) ? ` · saves ${ta}–${tb} (${tb - ta + 1} f)` : "";
-    this.status.textContent = this.playable ? `f ${this.frame} / ${info.frame_count - 1} · ${info.fps.toFixed(2)} fps · ${info.width}x${info.height} · ${humanSize(info.size)}${rate}${trimNote}` : `${info.frame_count} frames · ${info.width}x${info.height} · ${humanSize(info.size)}`;
+    const trimNote = this.trimmable && (ta > 0 || tb < this.lastFrame) ? ` · saves ${ta + this.firstFrame}–${tb + this.firstFrame} (${tb - ta + 1} f)` : "";
+    const f0 = this.firstFrame, cur = this.frame + f0;
+    this.counter.style.display = this.showCounter && this.playable ? "" : "none";
+    this.counter.textContent = `${cur}`;
+    this.counterBtn.classList.toggle("on", this.showCounter);
+    this.frameInput.style.display = this.playable ? "" : "none";
+    if (this.frameInput !== document.activeElement) this.frameInput.value = `${cur}`;
+    this.status.textContent = this.playable ? `${f0}–${info.frame_count - 1 + f0} · ${info.fps.toFixed(2)} fps · ${info.width}x${info.height} · ${humanSize(info.size)}${rate}${trimNote}` : `${info.frame_count} frames · ${info.width}x${info.height} · ${humanSize(info.size)}`;
   }
   destroy() {
     api.removeEventListener("execution_success", this.onPromptDone);
@@ -6450,6 +7032,8 @@ const NODE_NAME$1 = "NKDVideoViewer";
 const MIN_W$1 = 320;
 const SCHEMA_VERSION = 2;
 const STATE_PROP = "nkdVideoView";
+const FIRST_FRAME_SETTING = "NKD.VideoViewer.FirstFrame";
+const liveViewers = /* @__PURE__ */ new Set();
 const NAMING_TEMPLATES = [
   ["Project (versioned)", "%project%/%category%", "%node%_v%v###%"],
   ["Project (flat)", "%project%/%category%", "%node%"],
@@ -6498,6 +7082,18 @@ function wireNaming(node) {
 function registerVideoViewer() {
   app.registerExtension({
     name: "NKD.PreviewTools.Video",
+    settings: [{
+      id: FIRST_FRAME_SETTING,
+      name: "First frame number",
+      type: "number",
+      defaultValue: 1001,
+      attrs: { min: 0, step: 1 },
+      category: ["NKD", "Video Viewer", "First frame"],
+      tooltip: "What the first frame is called in every Video Viewer: 1001 is the VFX convention, 0 or 1 an editor's. Only the numbers shown change.",
+      onChange: (v) => {
+        for (const viewer of liveViewers) viewer.setFirstFrame(v);
+      }
+    }],
     getNodeMenuItems(node) {
       if (node.comfyClass !== NODE_NAME$1) return [];
       return NAMING_TEMPLATES.map(([label, folder, name]) => ({
@@ -6512,7 +7108,7 @@ function registerVideoViewer() {
       guardWidgetOrder(nodeType, "NKD Video Viewer", SCHEMA_VERSION);
       const origCreated = nodeType.prototype.onNodeCreated;
       nodeType.prototype.onNodeCreated = function() {
-        var _a;
+        var _a, _b, _c, _d;
         const result = origCreated == null ? void 0 : origCreated.apply(this, arguments);
         ensureStyles();
         const node = this;
@@ -6520,6 +7116,16 @@ function registerVideoViewer() {
         hideWidget(findW(node, "labels"));
         requestAnimationFrame(syncLabelWidgets);
         const viewer = new VideoViewer((_a = node.properties) == null ? void 0 : _a[STATE_PROP]);
+        node.__nkdViewer = viewer;
+        liveViewers.add(viewer);
+        viewer.setFirstFrame(((_d = (_c = (_b = app.extensionManager) == null ? void 0 : _b.setting) == null ? void 0 : _c.get) == null ? void 0 : _d.call(_c, FIRST_FRAME_SETTING)) ?? 1001);
+        const configured = node.onConfigure;
+        node.onConfigure = function() {
+          var _a2;
+          const r = configured == null ? void 0 : configured.apply(this, arguments);
+          viewer.applyState((_a2 = this.properties) == null ? void 0 : _a2[STATE_PROP]);
+          return r;
+        };
         const trimW = findW(node, "trim");
         hideWidget(trimW);
         if (trimW) {
@@ -6535,6 +7141,10 @@ function registerVideoViewer() {
             return r;
           };
         }
+        viewer.nameOf = (side) => sourceName(
+          node,
+          { a: "images", b: "reference", c: "compare_c", d: "compare_d" }[side]
+        );
         viewer.onState = (s) => {
           node.properties = node.properties || {};
           node.properties[STATE_PROP] = s;
@@ -6554,9 +7164,9 @@ function registerVideoViewer() {
         });
         viewer.onHeightChange = () => requestAnimationFrame(mounted.resizeToContent);
         const adopt = (message) => {
-          var _a2, _b;
+          var _a2, _b2;
           const ref = (_a2 = message == null ? void 0 : message.nkd_video) == null ? void 0 : _a2[0];
-          const info = (_b = message == null ? void 0 : message.nkd_meta) == null ? void 0 : _b[0];
+          const info = (_b2 = message == null ? void 0 : message.nkd_meta) == null ? void 0 : _b2[0];
           if (!ref || !info) return;
           viewer.setSource(ref, info);
         };
@@ -6571,6 +7181,7 @@ function registerVideoViewer() {
         const origRemoved = node.onRemoved;
         node.onRemoved = function() {
           offRelay();
+          liveViewers.delete(viewer);
           viewer.destroy();
           mounted.release();
           origRemoved == null ? void 0 : origRemoved.apply(this, arguments);
@@ -7652,6 +8263,7 @@ export {
   relaysUpstream,
   saveToProject,
   shareCopy,
+  sourceName,
   stepSize,
   stepText
 };

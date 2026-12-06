@@ -27,7 +27,7 @@ import av
 import folder_paths
 import numpy as np
 import torch
-from PIL import Image as PILImage
+from PIL import Image as PILImage, ImageDraw, ImageFont
 from typing_extensions import override
 
 import comfy.utils
@@ -60,6 +60,10 @@ except ImportError:  # pragma: no cover - flat import, tests only
 # the same reason, so the tests can import it flat.
 
 VERSION_RE = re.compile(r"%v(#+)%")
+# A widget value that names a media file (`%source%`). The ` [input]` suffix some loaders add
+# is cut before the stem is taken.
+MEDIA_FILE_RE = re.compile(
+    r"\.(mp4|mov|webm|mkv|avi|m4v|gif|webp|png|jpe?g|exr|tiff?|dpx)(\s*\[\w+\])?$", re.IGNORECASE)
 # The combo label of the shared, per-run version (see `nkd_projects.claim_version`).
 PROJECT_VERSIONING = "project (shared)"
 
@@ -869,6 +873,172 @@ def burn_labels(images: torch.Tensor, lines: list[str]) -> torch.Tensor:
 
 # ── Node ──────────────────────────────────────────────────────────────────────
 
+# ── "Save what you see" ───────────────────────────────────────────────────────
+# Shift+click on the viewer's download button: the clip as it is on screen - the compare mode
+# with its settings, plus the tags and the frame counter - re-encoded frame by frame. Done here
+# rather than by recording the page: a browser recording runs at playback speed and drops
+# frames, and a QC copy that skips frames defeats the point.
+
+VIEW_BLENDS = ("normal", "screen", "multiply", "overlay", "soft-light", "difference",
+               "lighten", "darken")
+
+
+def decode_rgb(path: str) -> tuple[np.ndarray, float]:
+    """Every frame of a video (or a still) as uint8 RGB `(N, H, W, 3)`, and its frame rate."""
+    with av.open(path) as c:
+        stream = c.streams.video[0]
+        fps = float(stream.average_rate or stream.guessed_rate or 24)
+        frames = [f.to_ndarray(format="rgb24") for f in c.decode(stream)]
+    if not frames:
+        raise ValueError(f"No frames in {os.path.basename(path)}")
+    return np.stack(frames), fps
+
+
+def _blend(a: np.ndarray, b: np.ndarray, mode: str) -> np.ndarray:
+    """The CSS blend modes (what the viewer shows), on float 0..1 pixels."""
+    if mode == "screen":
+        return 1 - (1 - a) * (1 - b)
+    if mode == "multiply":
+        return a * b
+    if mode == "overlay":
+        return np.where(a < 0.5, 2 * a * b, 1 - 2 * (1 - a) * (1 - b))
+    if mode == "soft-light":
+        d = np.where(a <= 0.25, ((16 * a - 12) * a + 4) * a, np.sqrt(a))
+        return np.where(b <= 0.5, a - (1 - 2 * b) * a * (1 - a), a + (2 * b - 1) * (d - a))
+    if mode in ("difference", "lighten", "darken"):
+        return {"difference": np.abs(a - b), "lighten": np.maximum(a, b),
+                "darken": np.minimum(a, b)}[mode]
+    return b
+
+
+def _contain(frame: np.ndarray, w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
+    """`frame` fitted inside a w×h box like `object-fit: contain`: (rgb, coverage mask)."""
+    fh, fw = frame.shape[:2]
+    s = min(w / fw, h / fh)
+    nw, nh = max(1, round(fw * s)), max(1, round(fh * s))
+    small = np.asarray(PILImage.fromarray(frame).resize((nw, nh), PILImage.BILINEAR))
+    out = np.zeros((h, w, 3), np.uint8)
+    cover = np.zeros((h, w, 1), bool)
+    x, y = (w - nw) // 2, (h - nh) // 2
+    out[y:y + nh, x:x + nw] = small
+    cover[y:y + nh, x:x + nw] = True
+    return out, cover
+
+
+def _font(size: int):
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:          # Pillow < 10.1 has no sized default font
+        return ImageFont.load_default()
+
+
+def _draw_overlays(img: PILImage.Image, tags: list[tuple[str, int | None, tuple]], counter: str,
+                   k: float) -> None:
+    """The on-screen tags (text, left x or None = against the right edge, accent) and the big
+    frame counter. `k` scales the viewer's pixel sizes to the render's."""
+    w, h = img.size
+    d = ImageDraw.Draw(img)
+    f = _font(round(11 * k))
+    for text, x, accent in tags:
+        if not text:
+            continue
+        text = text.replace("×", "x")     # the built-in font has no multiplication sign
+        box = d.textbbox((0, 0), text, font=f)
+        bw, bh, top = box[2] - box[0] + round(14 * k), round(16 * k), round(6 * k)
+        x = w - bw - round(6 * k) if x is None else x
+        d.rectangle([x, top, x + bw, top + bh], fill=(17, 19, 24))
+        d.rectangle([x, top, x + round(2 * k), top + bh], fill=accent)
+        d.text((x + round(7 * k), top + bh / 2), text, fill=(200, 208, 224), font=f, anchor="lm")
+    if counter:
+        f = _font(round(min(64 * k, h * 0.15)))
+        d.text((w / 2, h / 2), counter, fill=(255, 255, 255), font=f, anchor="mm",
+               stroke_width=max(1, round(2 * k)), stroke_fill=(0, 0, 0))
+
+
+def _draw_divider(frame: np.ndarray, x: int) -> np.ndarray:
+    """The wipe divider as the viewers draw it: a white line with a white grip in the middle,
+    both sized from the viewer's (2 px line, 16 px grip on a ~480 px picture)."""
+    h, w = frame.shape[:2]
+    k = max(1.0, w / 480)
+    img = PILImage.fromarray(frame)
+    d = ImageDraw.Draw(img)
+    half = max(1, round(k))
+    d.rectangle([x - half, 0, x + half - 1, h], fill=(235, 235, 235))
+    r = round(8 * k)
+    d.ellipse([x - r, h // 2 - r, x + r, h // 2 + r], fill=(255, 255, 255))
+    return np.asarray(img)
+
+
+def compose_view(a: np.ndarray, a_fps: float, b: np.ndarray | None, b_fps: float, mode: str,
+                 wipe: float = 0.5, blend: str = "normal", opacity: float = 0.5,
+                 tag_a: str = "", tag_b: str = "", counter_from: int | None = None,
+                 extras: list | None = None, tag_c: str = "", tag_d: str = "") -> np.ndarray:
+    """The viewer's picture for every frame of A, as uint8 RGB.
+
+    B follows A by TIME, like the viewer (a still is held). `mode` is the viewer's: "off",
+    "wipe", "difference", "over", "sheet" (B to the right, double width) or "hold" (B whole).
+    `extras` are C and D as (frames, fps) or None: with either one, "sheet" is a 2×2 mosaic.
+    """
+    n, h, w = a.shape[:3]
+    extras = [x for x in (extras or [])] + [None, None]
+    grid = mode == "sheet" and any(extras[:2])
+    sheet = mode == "sheet" and (b is not None or grid)
+    out = np.zeros((n, h * 2 if grid else h, w * 2 if sheet else w, 3), np.uint8)
+    at = lambda frames, fps, i: frames[min(len(frames) - 1, int(i / max(a_fps, 1e-6) * fps + 1e-6))]
+    for i in range(n):
+        fa = a[i]
+        frame = fa
+        if grid:
+            cells = [fa] + [_contain(at(f, r, i), w, h)[0] if f is not None else np.zeros_like(fa)
+                            for f, r in ((b, b_fps), *(x or (None, 0) for x in extras[:2]))]
+            frame = np.concatenate([np.concatenate(cells[:2], axis=1),
+                                    np.concatenate(cells[2:], axis=1)], axis=0)
+        elif b is not None and mode != "off":
+            fb, cover = _contain(at(b, b_fps, i), w, h)
+            if mode == "sheet":
+                frame = np.concatenate([fa, fb], axis=1)
+            elif mode == "hold":
+                frame = np.where(cover, fb, fa)
+            elif mode == "wipe":
+                left = np.zeros((1, w, 1), bool)
+                left[:, :round(w * wipe)] = True
+                frame = np.where(cover & left, fb, fa)
+                frame = _draw_divider(frame, round(w * wipe))
+            else:
+                af, bf = fa / 255.0, fb / 255.0
+                if mode == "difference":
+                    mixed = np.abs(af - bf)
+                else:
+                    mixed = af + (_blend(af, bf, blend) - af) * opacity
+                frame = np.where(cover, np.clip(mixed * 255 + 0.5, 0, 255), fa).astype(np.uint8)
+        if tag_a or tag_b or counter_from is not None:
+            img = PILImage.fromarray(frame)
+            k = max(1.0, w / 480)     # a tag is ~1/40 of the picture tall, as in the node
+            tags = [(tag_a, round(6 * k), (74, 180, 255))]
+            if tag_b:
+                tags.append((tag_b, w + round(6 * k) if sheet else None, (255, 209, 102)))
+            _draw_overlays(img, tags, "" if counter_from is None else str(counter_from + i), k)
+            if grid:     # C and D tag the lower row: draw them on that half alone
+                low = img.crop((0, h, img.width, img.height))
+                _draw_overlays(low, [(tag_c, round(6 * k), (74, 180, 255)),
+                                     (tag_d, w + round(6 * k), (255, 209, 102))], "", k)
+                img.paste(low, (0, h))
+            frame = np.asarray(img)
+        out[i] = frame
+    return out
+
+
+def export_view(a_path: str, b_path: str | None, dst: str, mode: str,
+                extra_paths: list | None = None, **kw) -> None:
+    """Decode A (B, C, D), compose them as the viewer shows them, write an h264 mp4."""
+    a, a_fps = decode_rgb(a_path)
+    b, b_fps = decode_rgb(b_path) if b_path else (None, a_fps)
+    extras = [decode_rgb(x) if x else None for x in (extra_paths or [])]
+    frames = compose_view(a, a_fps, b, b_fps, mode, extras=extras, **kw)
+    images = torch.from_numpy(frames).float().div_(255)
+    encode_video(images, dst, FORMATS["mp4 / h264"], a_fps, 18.0, "medium", None, None, None)
+
+
 class NKDVideoViewer(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -901,7 +1071,7 @@ class NKDVideoViewer(io.ComfyNode):
                 # actually read. The old `video` socket is gone from the schema but still
                 # accepted by `execute`, so a workflow saved with it wired keeps working.
                 io.MultiType.Input("images", [io.Image, io.Mask, io.Video],
-                                   display_name="media", optional=True,
+                                   display_name="media (A)", optional=True,
                                    tooltip="What to encode: an IMAGE batch, a MASK, or a "
                                            "VIDEO to re-encode."),
                 io.Audio.Input("audio", optional=True,
@@ -971,7 +1141,8 @@ class NKDVideoViewer(io.ComfyNode):
                         "Relative to output/. Tokens: %project% and %category% (the active "
                         "ones, picked in the chip on this node — one click moves every NKD "
                         "node in the graph), %node% (this node's TITLE — rename the node to "
-                        "SH010_comp and it lands there), %v###% (version, one digit per "
+                        "SH010_comp and it lands there), %source% (the name of the video or "
+                        "image file the media came from), %v###% (version, one digit per "
                         "hash), %res%, %fps%, %frames%, %duration%, %format%, %codec%, "
                         "%time:HH-mm-ss%, plus ComfyUI's own %date:yyyy-MM-dd% and "
                         "%Node title.widget%. Tokens work in the folder part too."
@@ -1011,7 +1182,7 @@ class NKDVideoViewer(io.ComfyNode):
                 # the node quietly ignores. Two named inputs say which is which; a numbered
                 # list would only say it in the docs.
                 io.MultiType.Input(
-                    "reference", [io.Image, io.Mask, io.Video], optional=True,
+                    "reference", [io.Image, io.Mask, io.Video], optional=True, display_name="reference (B)",
                     tooltip=(
                         "The 'before' for the A/B compare - a video, a batch of frames or a "
                         "mask. Wiring it beats the global NKD Reference slot: a connection "
@@ -1069,6 +1240,15 @@ class NKDVideoViewer(io.ComfyNode):
                                         "ref. Goes after the version (NKD_v014_mask); "
                                         "use %product% to put it elsewhere. Empty: no "
                                         "suffix."),
+                # Third and fourth takes for the side-by-side mosaic (A render, B reference,
+                # C, D). Appended LAST: sockets and widgets_values are positional.
+                io.MultiType.Input("compare_c", [io.Image, io.Mask, io.Video],
+                                   display_name="compare (C)", optional=True,
+                                   tooltip="A third take for the side-by-side view (2×2 "
+                                           "with the render, the reference and D)."),
+                io.MultiType.Input("compare_d", [io.Image, io.Mask, io.Video],
+                                   display_name="compare (D)", optional=True,
+                                   tooltip="A fourth take for the side-by-side view."),
             ],
             outputs=[io.Video.Output("video"), io.String.Output("filepath")],
             hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo, io.Hidden.unique_id],
@@ -1133,6 +1313,37 @@ class NKDVideoViewer(io.ComfyNode):
         return fallback
 
     @classmethod
+    def _source_name(cls) -> str:
+        """`%source%`: the file the media came from, so a render inherits the plate's name.
+
+        Walked in `hidden.prompt` from this node's `media` socket, breadth first, to the
+        NEAREST node holding a media file name in a widget (Load Video, Load Image, VHS…).
+        Breadth first so a comp with two plates names the one wired most directly. Nothing
+        found - a generated clip - falls back to the same constant as `%node%`.
+        """
+        fallback = "NKD"
+        hidden = cls.hidden
+        prompt = getattr(hidden, "prompt", None) if hidden is not None else None
+        if not prompt or hidden.unique_id is None:
+            return fallback
+        seen = {str(hidden.unique_id)}
+        link = (prompt.get(str(hidden.unique_id)) or {}).get("inputs", {}).get("images")
+        queue = [link] if isinstance(link, list) else []
+        while queue:
+            node_id = str(queue.pop(0)[0])
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            inputs = (prompt.get(node_id) or {}).get("inputs", {})
+            for value in inputs.values():
+                if isinstance(value, str) and MEDIA_FILE_RE.search(value):
+                    path = re.sub(r"\s*\[\w+\]$", "", value).replace("\\", "/")
+                    stem = os.path.splitext(os.path.basename(path))[0]
+                    return re.sub(r'[/?<>\\:*|"\x00-\x1f\x7f]', "_", stem).strip() or fallback
+            queue += [v for v in inputs.values() if isinstance(v, list) and len(v) == 2]
+        return fallback
+
+    @classmethod
     def _resolve_prefix(cls, filename_prefix, folder, versioning, version,
                         key, spec, fps, images, filename="", product="",
                         pass_index=0, persist=True) -> tuple[str, int | None]:
@@ -1161,6 +1372,7 @@ class NKDVideoViewer(io.ComfyNode):
             "format": spec["ext"],
             "codec": key.split("/")[-1].strip(),
             "node": cls._node_title(),
+            "source": cls._source_name(),
             "product": product,
             **nkd_projects.tokens(),
         })
@@ -1188,7 +1400,8 @@ class NKDVideoViewer(io.ComfyNode):
         return apply_version(prefix, used), used
 
     @classmethod
-    def _reference_view(cls, reference, node_key: str, fps: float) -> dict | None:
+    def _reference_view(cls, reference, node_key: str, fps: float,
+                        slot: str = "ref") -> dict | None:
         """Turn the wired reference into a file the browser can seek, and say where it is.
 
         Cached on tensor IDENTITY exactly like the main render (`reusable_render`): the
@@ -1200,7 +1413,7 @@ class NKDVideoViewer(io.ComfyNode):
         """
         if reference is None:
             return None
-        key = f"{node_key}:ref"
+        key = f"{node_key}:{slot}"
         settings = (round(float(fps), 6),)
         reuse = reusable_render(key, reference, None, settings, "mp4")
         if reuse:
@@ -1231,7 +1444,8 @@ class NKDVideoViewer(io.ComfyNode):
     def execute(cls, images=None, video=None, audio=None, fps=24.0, format=None,
                 filename_prefix="video/NKD", save_output=True, pingpong=False,
                 versioning="off", version=1, numbering="counter", reference=None,
-                filename="", labels="", labeled_copy=True, trim="", product=""):
+                filename="", labels="", labeled_copy=True, trim="", product="",
+                compare_c=None, compare_d=None):
         key = (format or {}).get("format", "mp4 / h264")
         product = nkd_projects.sanitize_name(product) if str(product).strip() else ""
         spec = FORMATS[key]
@@ -1481,6 +1695,9 @@ class NKDVideoViewer(io.ComfyNode):
             "version": used_version,
             # None when nothing is wired, and the viewer falls back to the global slot.
             "reference": cls._reference_view(reference, node_key, fps),
+            # C and D of the mosaic, encoded like the reference.
+            "compare": [cls._reference_view(x, node_key, fps, s)
+                        for x, s in ((compare_c, "c"), (compare_d, "d"))],
             # The review copy with the tracked values burned in, when any are tracked.
             # ALWAYS type "output": with save_output off it is deliberately redirected
             # there — the labeled copy is the artefact a test run exists to keep.
