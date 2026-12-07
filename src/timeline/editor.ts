@@ -411,50 +411,30 @@ export class TimelineEditor {
     const icon = (name: string, title: string, on: () => void) =>
       make(`<i class="pi ${name}"></i>`, title, on);
 
-    /**
-     * Material Design Icons, for the handful of meanings PrimeIcons simply does not have
-     * - a magnet above all, which is THE symbol for snapping in every editor.
-     *
-     * ComfyUI loads the MDI font too (verified in the running app: `fonts.check` passes
-     * and every name below resolves), but its stylesheet only supplies the `content`, not
-     * the `font-family` - so the CSS here sets it. Since this pack ships publicly and
-     * another install might not carry MDI, each button keeps a PrimeIcons fallback that
-     * swaps in once fonts settle, rather than leaving a tofu box in the bar.
-     */
-    const mdi = (name: string, fallback: string, title: string, on: () => void) => {
-      const b = make(`<i class="mdi ${name}"></i>`, title, on);
-      void document.fonts?.ready?.then(() => {
-        if (!document.fonts.check(`16px "Material Design Icons"`)) {
-          b.innerHTML = `<i class="pi ${fallback}"></i>`;
-        }
-      }).catch(() => { /* no font API: leave the MDI markup as-is */ });
-      return b;
-    };
+    // Drawn in place, not from an icon font: the meanings PrimeIcons lacks (magnet, dB,
+    // fit, crop...) came from the MDI font, which not every install loads - its fallbacks
+    // showed a bolt for the magnet and a funnel for Crop.
+    const svg = (paths: string, title: string, on: () => void) => make(
+      `<svg class="nkd-tl-svg" viewBox="0 0 48 36" fill="none" stroke="currentColor" stroke-width="3.5" `
+      + `stroke-linecap="round">${paths}</svg>`, title, on);
     // In/out are plain brackets. Every icon set draws "sign-in"/"sign-out" as arrows
     // pointing the opposite way to what an editor expects, and `[`/`]` are exactly the
     // marks the ruler shows - monochrome text, inherits currentColor like any icon.
     const bracket = (glyph: string, title: string, on: () => void) =>
       make(`<span class="nkd-tl-brk">${glyph}</span>`, title, on);
 
-    // The icon itself changes with the state, like the per-clip speaker: `magnet-on`
-    // draws the attraction lines, so the state reads without relying on colour alone.
-    const paintMagnet = () => {
-      magnet.classList.toggle("on", this.snapping);
-      const i = magnet.querySelector("i");
-      if (i?.classList.contains("mdi")) {
-        i.className = `mdi ${this.snapping ? "mdi-magnet-on" : "mdi-magnet"}`;
-      }
-    };
-    const magnet = mdi("mdi-magnet-on", "pi-bolt", "Snapping (magnet)", () => {
+    const magnet = svg(`<path d="M14 5v13a10 10 0 0 0 20 0V5" stroke-width="7" stroke-linecap="butt"/>`
+      + `<path d="M10 9h8M30 9h8" stroke-width="3"/>`, "Snapping (magnet)", () => {
       this.snapping = !this.snapping;
-      paintMagnet();
+      magnet.classList.toggle("on", this.snapping);
     });
     magnet.classList.add("on");
 
     // Turning this ON asks the cut grid to satisfy the soundtrack's condition too, which
     // roughly triples its spacing. Only worth it when the sound is actually regenerated
     // across the cut; with the soundtrack kept whole there is no audio edge to align.
-    const audioGridBtn = icon("pi-volume-up",
+    const audioGridBtn = svg(`<path d="M8 3v30M40 3v30" stroke-width="2.5" opacity=".5"/>`
+      + `<path d="M28 7v17M28 7l8 3"/><circle cx="23" cy="25" r="5" fill="currentColor" stroke="none"/>`,
       "Cut grid also respects the soundtrack — turn this on only when the sound is "
       + "regenerated across the cut. With the sound kept whole, leave it off and Shift "
       + "reaches every legal cut instead of one in three.",
@@ -469,7 +449,7 @@ export class TimelineEditor {
       () => this.toggleMaskOverlay());
     // A dialogue track peaking at -25 dBFS is a flat line on a linear wave. This is the
     // toggle every audio editor has for exactly that, not a preference.
-    this.dbBtn = mdi("mdi-sine-wave", "pi-chart-line",
+    this.dbBtn = svg(`<text x="24" y="26" font-size="21" ${'font-family="system-ui,sans-serif" font-weight="600" fill="currentColor" stroke="none" text-anchor="middle"'}>dB</text>`,
       "Waveform scale: linear / logarithmic (dB)", () => {
         this.waveDb = !this.waveDb;
         this.dbBtn.classList.toggle("on", this.waveDb);
@@ -477,7 +457,7 @@ export class TimelineEditor {
     // The sound a video clip carries is invisible until it plays — this paints it as a
     // band under the filmstrip, which is where every NLE puts it. A toggle, not always-on:
     // the band costs a third of the filmstrip's height on every clip.
-    const waveBtn = mdi("mdi-waveform", "pi-chart-bar",
+    const waveBtn = svg(`<path d="M5 18h2M11 12v12M17 6v24M23 13v10M29 4v28M35 11v14M41 16v4" stroke-width="3"/>`,
       "Show each video clip's soundtrack under its filmstrip", () => {
         this.showClipWave = !this.showClipWave;
         waveBtn.classList.toggle("on", this.showClipWave);
@@ -509,7 +489,9 @@ export class TimelineEditor {
       group(                                                        // in / out range
         bracket("[", "Mark in point at the playhead (I)", () => this.setIn(this.playhead)),
         bracket("]", "Mark out point at the playhead (O)", () => this.setOut(this.playhead)),
-        mdi("mdi-select-all", "pi-clone",
+        svg(`<rect x="3" y="13" width="12" height="10" rx="2" stroke-width="2.5" opacity=".5"/>`
+          + `<rect x="22" y="13" width="17" height="10" rx="2" fill="currentColor" stroke="none"/>`
+          + `<path d="M21 6h-3v24h3M40 6h3v24h-3"/>`,
           "Mark clip: fit in/out to the selected clip (X)", () => this.markClip()),
       ),
       group(                                                        // view
@@ -517,25 +499,28 @@ export class TimelineEditor {
           () => this.zoomBy(1 / 1.6, this.playhead)),
         icon("pi-search-plus", "Zoom in (Ctrl + wheel)",
           () => this.zoomBy(1.6, this.playhead)),
-        mdi("mdi-fit-to-screen", "pi-window-maximize", "Fit the whole timeline (F)",
+        svg(`<circle cx="20" cy="16" r="11"/><path d="M28 24l9 9M14 16h12M17 12.5l-3.5 3.5 3.5 3.5M23 12.5l3.5 3.5-3.5 3.5" stroke-width="3"/>`,
+          "Fit the whole timeline (F)",
           () => this.zoomFit()),
       ),
       group(                                                        // material vs range
-      mdi("mdi-arrow-collapse-horizontal", "pi-arrows-h",
+      // In/out brackets hugging a clip.
+      svg(`<rect x="13" y="13" width="22" height="10" rx="2" fill="currentColor" stroke="none"/>`
+        + `<path d="M11 6H6v24h5M37 6h5v24h-5"/>`,
         "Fit the range to the material (no gaps, no mask)",
         () => this.trimToMaterial()),
-      // Deliberately NOT another horizontal arrow. Its neighbour above is the exact
-      // inverse and was already `mdi-arrow-collapse-horizontal` with a `pi-arrows-h`
-      // fallback: two adjacent buttons whose fallbacks were the SAME glyph, told apart
-      // only by a tooltip. Neko could not find this one, which is the whole review of
-      // that idea. Distinct icon, distinct fallback, and the verb first in the tooltip.
-      mdi("mdi-arrow-expand-all", "pi-arrows-alt",
+      // The clip inside the dashed outline of its full length.
+      svg(`<rect x="3" y="11" width="42" height="14" rx="3" stroke-width="2.5" stroke-dasharray="4 4" opacity=".7"/>`
+        + `<rect x="15" y="11" width="18" height="14" rx="2" fill="currentColor" stroke="none"/>`,
         "Show all the material: open the SELECTED clips to their full length "
         + "(all of them if nothing is selected)",
         () => this.expandToSources()),
-        mdi("mdi-content-cut", "pi-filter",
-          "Crop the material to the in/out range (discards the rest)",
-          () => this.cropToInOut()),
+      // Cut lines at in/out, the ends outside them faded.
+      svg(`<rect x="3" y="13" width="42" height="10" rx="2" stroke-width="2.5" stroke-dasharray="3 4" opacity=".5"/>`
+        + `<rect x="15" y="13" width="18" height="10" fill="currentColor" stroke="none"/>`
+        + `<path d="M15 5v26M33 5v26"/>`,
+        "Crop the material to the in/out range (discards the rest)",
+        () => this.cropToInOut()),
       ),
       group(                                                        // toggles
         magnet,
@@ -548,11 +533,14 @@ export class TimelineEditor {
         this.audioOnly ? null : waveBtn,
       ),
       group(                                                        // sources
-        icon("pi-sync", "Conform: take fps and resolution from the first clip",
+        svg(`<rect x="3" y="5" width="42" height="26" rx="4" stroke-width="3"/><text x="24" y="24" font-size="15" ${'font-family="system-ui,sans-serif" font-weight="600" fill="currentColor" stroke="none" text-anchor="middle"'}>fps</text>`,
+          "Conform: take fps and resolution from the first clip",
           () => this.host.conformToFirstClip()),
-        icon("pi-refresh", "Reload the connected media (after changing a file)",
+        svg(`<path d="M24 2v15M18 11l6 6 6-6"/><rect x="7" y="23" width="34" height="10" rx="2" fill="currentColor" stroke="none"/>`,
+          "Reload the connected media (after changing a file)",
           () => this.reloadSources()),
-        mdi("mdi-restore", "pi-replay",
+        svg(`<path d="M36 3L25 18" stroke-width="3.5"/><path d="M20 15l10 6-4 12H12l-1-7z" stroke-width="3" stroke-linejoin="round"/>`
+          + `<path d="M17 27l-2 6M22 28l-1 5" stroke-width="2.5"/>`,
           "Reset the timeline: drop every cut, mask and blend and lay the connected "
           + "media out again (Ctrl+Z undoes it)",
           () => this.resetTimeline()),
@@ -1973,6 +1961,19 @@ export class TimelineEditor {
 
   private infoFor(c: Clip): MediaInfo | null {
     return this.host.sourceFor(c.src)?.info ?? null;
+  }
+
+  /** Width the button row needs on one line. The status text is left out: it shrinks with
+   *  an ellipsis instead, or the node would resize every time the readout changed. */
+  barMinWidth(): number {
+    const kids = (Array.from(this.bar.children) as HTMLElement[])
+      .filter((k) => k !== this.status && k.offsetWidth > 0);
+    const css = getComputedStyle(this.bar);
+    const px = (v: string) => parseFloat(v) || 0;
+    let sum = px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth)
+      + px(css.borderRightWidth) + px(css.columnGap) * kids.length;
+    for (const k of kids) sum += k.offsetWidth;
+    return Math.ceil(sum);
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────

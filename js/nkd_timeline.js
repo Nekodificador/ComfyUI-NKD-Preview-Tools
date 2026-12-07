@@ -2215,32 +2215,19 @@ class TimelineEditor {
       return b;
     };
     const icon = (name, title, on) => make(`<i class="pi ${name}"></i>`, title, on);
-    const mdi = (name, fallback, title, on) => {
-      var _a, _b;
-      const b = make(`<i class="mdi ${name}"></i>`, title, on);
-      void ((_b = (_a = document.fonts) == null ? void 0 : _a.ready) == null ? void 0 : _b.then(() => {
-        if (!document.fonts.check(`16px "Material Design Icons"`)) {
-          b.innerHTML = `<i class="pi ${fallback}"></i>`;
-        }
-      }).catch(() => {
-      }));
-      return b;
-    };
+    const svg = (paths, title, on) => make(
+      `<svg class="nkd-tl-svg" viewBox="0 0 48 36" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round">${paths}</svg>`,
+      title,
+      on
+    );
     const bracket = (glyph, title, on) => make(`<span class="nkd-tl-brk">${glyph}</span>`, title, on);
-    const paintMagnet = () => {
-      magnet.classList.toggle("on", this.snapping);
-      const i = magnet.querySelector("i");
-      if (i == null ? void 0 : i.classList.contains("mdi")) {
-        i.className = `mdi ${this.snapping ? "mdi-magnet-on" : "mdi-magnet"}`;
-      }
-    };
-    const magnet = mdi("mdi-magnet-on", "pi-bolt", "Snapping (magnet)", () => {
+    const magnet = svg(`<path d="M14 5v13a10 10 0 0 0 20 0V5" stroke-width="7" stroke-linecap="butt"/><path d="M10 9h8M30 9h8" stroke-width="3"/>`, "Snapping (magnet)", () => {
       this.snapping = !this.snapping;
-      paintMagnet();
+      magnet.classList.toggle("on", this.snapping);
     });
     magnet.classList.add("on");
-    const audioGridBtn = icon(
-      "pi-volume-up",
+    const audioGridBtn = svg(
+      `<path d="M8 3v30M40 3v30" stroke-width="2.5" opacity=".5"/><path d="M28 7v17M28 7l8 3"/><circle cx="23" cy="25" r="5" fill="currentColor" stroke="none"/>`,
       "Cut grid also respects the soundtrack — turn this on only when the sound is regenerated across the cut. With the sound kept whole, leave it off and Shift reaches every legal cut instead of one in three.",
       () => {
         this.audioGrid = !this.audioGrid;
@@ -2257,18 +2244,16 @@ class TimelineEditor {
       "Show the mask over the picture (M)",
       () => this.toggleMaskOverlay()
     );
-    this.dbBtn = mdi(
-      "mdi-sine-wave",
-      "pi-chart-line",
+    this.dbBtn = svg(
+      `<text x="24" y="26" font-size="21" ${'font-family="system-ui,sans-serif" font-weight="600" fill="currentColor" stroke="none" text-anchor="middle"'}>dB</text>`,
       "Waveform scale: linear / logarithmic (dB)",
       () => {
         this.waveDb = !this.waveDb;
         this.dbBtn.classList.toggle("on", this.waveDb);
       }
     );
-    const waveBtn = mdi(
-      "mdi-waveform",
-      "pi-chart-bar",
+    const waveBtn = svg(
+      `<path d="M5 18h2M11 12v12M17 6v24M23 13v10M29 4v28M35 11v14M41 16v4" stroke-width="3"/>`,
       "Show each video clip's soundtrack under its filmstrip",
       () => {
         this.showClipWave = !this.showClipWave;
@@ -2294,9 +2279,8 @@ class TimelineEditor {
         // in / out range
         bracket("[", "Mark in point at the playhead (I)", () => this.setIn(this.playhead)),
         bracket("]", "Mark out point at the playhead (O)", () => this.setOut(this.playhead)),
-        mdi(
-          "mdi-select-all",
-          "pi-clone",
+        svg(
+          `<rect x="3" y="13" width="12" height="10" rx="2" stroke-width="2.5" opacity=".5"/><rect x="22" y="13" width="17" height="10" rx="2" fill="currentColor" stroke="none"/><path d="M21 6h-3v24h3M40 6h3v24h-3"/>`,
           "Mark clip: fit in/out to the selected clip (X)",
           () => this.markClip()
         )
@@ -2313,35 +2297,29 @@ class TimelineEditor {
           "Zoom in (Ctrl + wheel)",
           () => this.zoomBy(1.6, this.playhead)
         ),
-        mdi(
-          "mdi-fit-to-screen",
-          "pi-window-maximize",
+        svg(
+          `<circle cx="20" cy="16" r="11"/><path d="M28 24l9 9M14 16h12M17 12.5l-3.5 3.5 3.5 3.5M23 12.5l3.5 3.5-3.5 3.5" stroke-width="3"/>`,
           "Fit the whole timeline (F)",
           () => this.zoomFit()
         )
       ),
       group(
         // material vs range
-        mdi(
-          "mdi-arrow-collapse-horizontal",
-          "pi-arrows-h",
+        // In/out brackets hugging a clip.
+        svg(
+          `<rect x="13" y="13" width="22" height="10" rx="2" fill="currentColor" stroke="none"/><path d="M11 6H6v24h5M37 6h5v24h-5"/>`,
           "Fit the range to the material (no gaps, no mask)",
           () => this.trimToMaterial()
         ),
-        // Deliberately NOT another horizontal arrow. Its neighbour above is the exact
-        // inverse and was already `mdi-arrow-collapse-horizontal` with a `pi-arrows-h`
-        // fallback: two adjacent buttons whose fallbacks were the SAME glyph, told apart
-        // only by a tooltip. Neko could not find this one, which is the whole review of
-        // that idea. Distinct icon, distinct fallback, and the verb first in the tooltip.
-        mdi(
-          "mdi-arrow-expand-all",
-          "pi-arrows-alt",
+        // The clip inside the dashed outline of its full length.
+        svg(
+          `<rect x="3" y="11" width="42" height="14" rx="3" stroke-width="2.5" stroke-dasharray="4 4" opacity=".7"/><rect x="15" y="11" width="18" height="14" rx="2" fill="currentColor" stroke="none"/>`,
           "Show all the material: open the SELECTED clips to their full length (all of them if nothing is selected)",
           () => this.expandToSources()
         ),
-        mdi(
-          "mdi-content-cut",
-          "pi-filter",
+        // Cut lines at in/out, the ends outside them faded.
+        svg(
+          `<rect x="3" y="13" width="42" height="10" rx="2" stroke-width="2.5" stroke-dasharray="3 4" opacity=".5"/><rect x="15" y="13" width="18" height="10" fill="currentColor" stroke="none"/><path d="M15 5v26M33 5v26"/>`,
           "Crop the material to the in/out range (discards the rest)",
           () => this.cropToInOut()
         )
@@ -2359,19 +2337,18 @@ class TimelineEditor {
       ),
       group(
         // sources
-        icon(
-          "pi-sync",
+        svg(
+          `<rect x="3" y="5" width="42" height="26" rx="4" stroke-width="3"/><text x="24" y="24" font-size="15" ${'font-family="system-ui,sans-serif" font-weight="600" fill="currentColor" stroke="none" text-anchor="middle"'}>fps</text>`,
           "Conform: take fps and resolution from the first clip",
           () => this.host.conformToFirstClip()
         ),
-        icon(
-          "pi-refresh",
+        svg(
+          `<path d="M24 2v15M18 11l6 6 6-6"/><rect x="7" y="23" width="34" height="10" rx="2" fill="currentColor" stroke="none"/>`,
           "Reload the connected media (after changing a file)",
           () => this.reloadSources()
         ),
-        mdi(
-          "mdi-restore",
-          "pi-replay",
+        svg(
+          `<path d="M36 3L25 18" stroke-width="3.5"/><path d="M20 15l10 6-4 12H12l-1-7z" stroke-width="3" stroke-linejoin="round"/><path d="M17 27l-2 6M22 28l-1 5" stroke-width="2.5"/>`,
           "Reset the timeline: drop every cut, mask and blend and lay the connected media out again (Ctrl+Z undoes it)",
           () => this.resetTimeline()
         )
@@ -3175,6 +3152,16 @@ class TimelineEditor {
   infoFor(c) {
     var _a;
     return ((_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info) ?? null;
+  }
+  /** Width the button row needs on one line. The status text is left out: it shrinks with
+   *  an ellipsis instead, or the node would resize every time the readout changed. */
+  barMinWidth() {
+    const kids = Array.from(this.bar.children).filter((k) => k !== this.status && k.offsetWidth > 0);
+    const css = getComputedStyle(this.bar);
+    const px = (v) => parseFloat(v) || 0;
+    let sum = px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth) + px(css.columnGap) * kids.length;
+    for (const k of kids) sum += k.offsetWidth;
+    return Math.ceil(sum);
   }
   // ── Render ──────────────────────────────────────────────────────────────────
   requestRender() {
@@ -4103,16 +4090,22 @@ const CSS = `
   touch-action: none;   /* the drag is ours, not the browser's scroll */
 }
 .nkd-tl-bar {
-  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
-  background: #1a1c22; border: 1px solid #3a3d46; border-radius: 6px;
-  padding: 4px 6px;
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
+  background: #13171c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px;
+  padding: 5px 6px; gap: 6px;
 }
-/* Button families. The rule is drawn by the ADJACENT-sibling selector so it only ever
-   falls BETWEEN two groups: a separator element of its own would survive into a wrapped
-   line and hang there with nothing to its left. */
-.nkd-tl-grp { display: flex; align-items: center; gap: 4px; }
-.nkd-tl-grp + .nkd-tl-grp {
-  border-left: 1px solid #3a3d46; padding-left: 7px; margin-left: 3px;
+/* Button families, as islands: the same look as the Video Viewer and the Popup Preview. */
+.nkd-tl-grp {
+  display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px;
+  background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08);
+}
+.nkd-tl-grp .nkd-tl-btn {
+  height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #ccc;
+}
+.nkd-tl-grp .nkd-tl-btn:hover { background: rgba(255,255,255,0.08); border-color: transparent; color: #fff; }
+.nkd-tl-grp .nkd-tl-btn.on {
+  background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
 }
 .nkd-tl-btn {
   background: #252830; border: 1px solid #3a3d46; border-radius: 4px;
@@ -4123,13 +4116,7 @@ const CSS = `
 .nkd-tl-btn:hover { border-color: #4ab4ff; color: #4ab4ff; }
 .nkd-tl-btn.on { border-color: #4ab4ff; color: #4ab4ff; }
 .nkd-tl-btn .pi { font-size: 12px; color: inherit; }
-/* ComfyUI loads the MDI font but its stylesheet only sets the glyph content, not the
-   family - so it has to be named here or every MDI button renders as a tofu box.
-   (No backticks in this file: the CSS lives in a template literal.) */
-.nkd-tl-btn .mdi {
-  font-family: "Material Design Icons"; font-size: 14px; color: inherit;
-  line-height: 1; font-style: normal;
-}
+.nkd-tl-svg { width: 18px; height: 14px; display: block; }
 /* In/out brackets: monochrome text, sized in the button so the box does not depend on
    the host's base font. Matches the [ ] drawn on the ruler. */
 .nkd-tl-brk {
@@ -4139,7 +4126,9 @@ const CSS = `
 .nkd-tl-status {
   margin-left: auto; color: rgba(255,255,255,0.45);
   font-variant-numeric: tabular-nums; white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
+.nkd-tl-grp { flex: none; }
 /* Right-click menu. Lives on <body>, not inside the node: within the graph canvas it
    would be clipped by the node box and scaled by the canvas zoom transform. */
 .nkd-tl-menu {
@@ -4174,6 +4163,7 @@ const CSS = `
 /* Viewer bar: the controls on one line with "show in folder" closing it, the clip's
    readout on a line of its own underneath. The folder button is added late (once the
    server is known to be local), so it is placed by CSS rather than by DOM order. */
+.nkd-vid-bar { flex-wrap: wrap; }   /* only for the readout, which takes its own line */
 .nkd-vid-bar .nkd-tl-status { order: 1; flex-basis: 100%; margin-left: 0; padding: 0 2px; }
 .nkd-vid-bar > .nkd-tl-btn:has(> .pi-folder-open) { margin-left: auto; }
 .nkd-vid-el {
@@ -4321,6 +4311,8 @@ const CSS = `
   background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
 }
 .nkd-vid-island .nkd-tl-btn .pi { font-size: 13px; }
+.nkd-svg-i::before { content: none; }
+.nkd-svg-i svg { width: 15px; height: 15px; display: block; }
 .nkd-vid-island .nkd-vid-frame { height: 22px; background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
 .nkd-vid-island .nkd-vid-over-sel { background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
 .nkd-vid-island-out { margin-left: auto; }
@@ -5571,10 +5563,22 @@ const SHORTCUTS = [
   ["Ctrl+right-click", "drop the pin"],
   ["Shift+click Save", "the clip as you see it (mp4)"]
 ];
+const DRAWN = {
+  "pi-window-maximize": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9L4 4M4 4v5M4 4h5M15 9l5-5M20 4v5M20 4h-5M9 15l-5 5M4 20v-5M4 20h5M15 15l5 5M20 20v-5M20 20h-5"/></svg>',
+  "pi-external-link": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9H3.5A1.5 1.5 0 0 0 2 10.5v8A1.5 1.5 0 0 0 3.5 20h10a1.5 1.5 0 0 0 1.5-1.5V15" opacity=".55"/><rect x="9" y="4" width="13" height="10" rx="1.5"/><path d="M9 7.5h13"/></svg>',
+  "pi-arrows-h": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M5 4h7v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="currentColor" fill-opacity=".55" stroke="none"/><path d="M12 2v20"/></svg>',
+  "pi-hashtag": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="6" width="21" height="12" rx="2"/><text x="12" y="15" font-size="7.5" text-anchor="middle" font-weight="700" fill="currentColor" stroke="none" font-family="ui-monospace,monospace">1001</text></svg>',
+  "pi-bookmark": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h6.5M6 9l3 3-3 3"/><rect x="11" y="4" width="11" height="16" rx="2"/><text x="16.5" y="15.5" font-size="8" text-anchor="middle" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui,sans-serif">B</text></svg>'
+};
+function drawIcon(i) {
+  const key = Array.from(i.classList).find((c) => c in DRAWN);
+  i.classList.toggle("nkd-svg-i", !!key);
+  i.innerHTML = key ? DRAWN[key] : "";
+}
 function button(parent, icon, title, onClick) {
   const b = el("button", "nkd-tl-btn", parent);
   b.title = title;
-  b.appendChild(el("i", icon));
+  drawIcon(b.appendChild(el("i", icon)));
   b.addEventListener("click", (e) => {
     e.stopPropagation();
     onClick();
@@ -6161,6 +6165,7 @@ class VideoViewer {
       over: "pi pi-images",
       sheet: "pi pi-th-large"
     }[this.compare];
+    drawIcon(this.compareBtn.firstElementChild);
     if (showing) this.syncReference(true);
     this.syncTags();
   }
@@ -6418,7 +6423,7 @@ class VideoViewer {
     let sum = px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth) + px(css.columnGap) * Math.max(0, kids.length - 1);
     for (const k of kids) {
       sum += k.offsetWidth;
-      if (!k.querySelector(".pi-folder-open")) sum += px(getComputedStyle(k).marginLeft);
+      if (!k.classList.contains("nkd-vid-island-out")) sum += px(getComputedStyle(k).marginLeft);
     }
     return Math.ceil(sum);
   }
@@ -7029,7 +7034,7 @@ class VideoViewer {
   }
 }
 const NODE_NAME$1 = "NKDVideoViewer";
-const MIN_W$1 = 320;
+const MIN_W$1 = 500;
 const SCHEMA_VERSION = 2;
 const STATE_PROP = "nkdVideoView";
 const FIRST_FRAME_SETTING = "NKD.VideoViewer.FirstFrame";
@@ -7617,7 +7622,7 @@ const NODE_NAME = "NKDTimeline";
 const EXT_NAME = "NKD.PreviewTools.Timeline";
 const AUDIO_NODE_NAME = "NKDAudioTimeline";
 const AUDIO_EXT_NAME = "NKD.PreviewTools.AudioTimeline";
-const MIN_W = 380;
+const MIN_W = 500;
 const SLOT_RE = /(?:^|\.)(media_\d+)$/;
 const TENSOR_DEFAULT_FRAMES = 24;
 const KEY_SETTINGS = [
@@ -7973,7 +7978,12 @@ function registerTimelineNode(v) {
           getHeight: heightFor
         });
         const widthKeeper = keepDomWidgetSized(node, container, MIN_W);
-        const minNodeWidth = () => MIN_W + widthKeeper.margin();
+        const contentMin = () => Math.max(MIN_W, editor.barMinWidth());
+        const minNodeWidth = () => {
+          const c = contentMin();
+          container.style.minWidth = `${c}px`;
+          return c + widthKeeper.margin();
+        };
         const resizeToContent = () => {
           node.setSize([Math.max(node.size[0], minNodeWidth()), node.computeSize()[1]]);
           node.setDirtyCanvas(true, true);

@@ -39,16 +39,22 @@ const CSS = `
   touch-action: none;   /* the drag is ours, not the browser's scroll */
 }
 .nkd-tl-bar {
-  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
-  background: #1a1c22; border: 1px solid #3a3d46; border-radius: 6px;
-  padding: 4px 6px;
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
+  background: #13171c; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px;
+  padding: 5px 6px; gap: 6px;
 }
-/* Button families. The rule is drawn by the ADJACENT-sibling selector so it only ever
-   falls BETWEEN two groups: a separator element of its own would survive into a wrapped
-   line and hang there with nothing to its left. */
-.nkd-tl-grp { display: flex; align-items: center; gap: 4px; }
-.nkd-tl-grp + .nkd-tl-grp {
-  border-left: 1px solid #3a3d46; padding-left: 7px; margin-left: 3px;
+/* Button families, as islands: the same look as the Video Viewer and the Popup Preview. */
+.nkd-tl-grp {
+  display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px;
+  background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08);
+}
+.nkd-tl-grp .nkd-tl-btn {
+  height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #ccc;
+}
+.nkd-tl-grp .nkd-tl-btn:hover { background: rgba(255,255,255,0.08); border-color: transparent; color: #fff; }
+.nkd-tl-grp .nkd-tl-btn.on {
+  background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
 }
 .nkd-tl-btn {
   background: #252830; border: 1px solid #3a3d46; border-radius: 4px;
@@ -59,13 +65,7 @@ const CSS = `
 .nkd-tl-btn:hover { border-color: #4ab4ff; color: #4ab4ff; }
 .nkd-tl-btn.on { border-color: #4ab4ff; color: #4ab4ff; }
 .nkd-tl-btn .pi { font-size: 12px; color: inherit; }
-/* ComfyUI loads the MDI font but its stylesheet only sets the glyph content, not the
-   family - so it has to be named here or every MDI button renders as a tofu box.
-   (No backticks in this file: the CSS lives in a template literal.) */
-.nkd-tl-btn .mdi {
-  font-family: "Material Design Icons"; font-size: 14px; color: inherit;
-  line-height: 1; font-style: normal;
-}
+.nkd-tl-svg { width: 18px; height: 14px; display: block; }
 /* In/out brackets: monochrome text, sized in the button so the box does not depend on
    the host's base font. Matches the [ ] drawn on the ruler. */
 .nkd-tl-brk {
@@ -75,7 +75,9 @@ const CSS = `
 .nkd-tl-status {
   margin-left: auto; color: rgba(255,255,255,0.45);
   font-variant-numeric: tabular-nums; white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
+.nkd-tl-grp { flex: none; }
 /* Right-click menu. Lives on <body>, not inside the node: within the graph canvas it
    would be clipped by the node box and scaled by the canvas zoom transform. */
 .nkd-tl-menu {
@@ -110,6 +112,7 @@ const CSS = `
 /* Viewer bar: the controls on one line with "show in folder" closing it, the clip's
    readout on a line of its own underneath. The folder button is added late (once the
    server is known to be local), so it is placed by CSS rather than by DOM order. */
+.nkd-vid-bar { flex-wrap: wrap; }   /* only for the readout, which takes its own line */
 .nkd-vid-bar .nkd-tl-status { order: 1; flex-basis: 100%; margin-left: 0; padding: 0 2px; }
 .nkd-vid-bar > .nkd-tl-btn:has(> .pi-folder-open) { margin-left: auto; }
 .nkd-vid-el {
@@ -257,6 +260,8 @@ const CSS = `
   background: rgba(30,60,90,0.95); border-color: rgba(74,180,255,0.6); color: #cfe8ff;
 }
 .nkd-vid-island .nkd-tl-btn .pi { font-size: 13px; }
+.nkd-svg-i::before { content: none; }
+.nkd-svg-i svg { width: 15px; height: 15px; display: block; }
 .nkd-vid-island .nkd-vid-frame { height: 22px; background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
 .nkd-vid-island .nkd-vid-over-sel { background: rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.08); }
 .nkd-vid-island-out { margin-left: auto; }

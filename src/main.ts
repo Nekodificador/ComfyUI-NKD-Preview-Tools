@@ -34,7 +34,7 @@ const NODE_NAME = "NKDTimeline";
 const EXT_NAME = "NKD.PreviewTools.Timeline";
 const AUDIO_NODE_NAME = "NKDAudioTimeline";
 const AUDIO_EXT_NAME = "NKD.PreviewTools.AudioTimeline";
-const MIN_W = 380;
+const MIN_W = 500;
 const SLOT_RE = /(?:^|\.)(media_\d+)$/;
 // An IMAGE/MASK input is a tensor from another node, so its length cannot be known
 // until the graph runs - there is no file to probe. Place it at a workable default
@@ -476,7 +476,13 @@ comfyApp.registerExtension({
        * against that border while the left keeps its margin. `margin()` is the measured
        * TOTAL (node width minus host width), so it is added once, not per side.
        */
-      const minNodeWidth = () => MIN_W + widthKeeper.margin();
+      // The bar never wraps, so the node grows with it when buttons are added.
+      const contentMin = () => Math.max(MIN_W, editor.barMinWidth());
+      const minNodeWidth = () => {
+        const c = contentMin();
+        container.style.minWidth = `${c}px`;
+        return c + widthKeeper.margin();
+      };
 
       /**
        * Keep the node's box wrapped around the widget.

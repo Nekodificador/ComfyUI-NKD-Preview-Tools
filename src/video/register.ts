@@ -15,7 +15,7 @@ import { ensureStyles } from "../timeline/styles";
 import { VideoViewer, type VideoInfo } from "./viewer";
 
 const NODE_NAME = "NKDVideoViewer";
-const MIN_W = 320;
+const MIN_W = 500;
 
 /** Widget-order schema version for `guardWidgetOrder` (repair by widgets_values_named,
  *  or toast on an old positional save). v2: 2026-08-17 — the two saves moved to the end,

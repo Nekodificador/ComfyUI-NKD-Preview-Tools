@@ -120,11 +120,26 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+right-click", "drop the pin"], ["Shift+click Save", "the clip as you see it (mp4)"],
 ];
 
+/** Icons PrimeIcons has no good glyph for, drawn in place (same drawings as the Popup).
+ *  The <i> keeps its pi- class, which FS_LABELS and byIcon key on. */
+const DRAWN: Record<string, string> = {
+  "pi-window-maximize": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9L4 4M4 4v5M4 4h5M15 9l5-5M20 4v5M20 4h-5M9 15l-5 5M4 20v-5M4 20h5M15 15l5 5M20 20v-5M20 20h-5"/></svg>',
+  "pi-external-link": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9H3.5A1.5 1.5 0 0 0 2 10.5v8A1.5 1.5 0 0 0 3.5 20h10a1.5 1.5 0 0 0 1.5-1.5V15" opacity=".55"/><rect x="9" y="4" width="13" height="10" rx="1.5"/><path d="M9 7.5h13"/></svg>',
+  "pi-arrows-h": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M5 4h7v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="currentColor" fill-opacity=".55" stroke="none"/><path d="M12 2v20"/></svg>',
+  "pi-hashtag": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="6" width="21" height="12" rx="2"/><text x="12" y="15" font-size="7.5" text-anchor="middle" font-weight="700" fill="currentColor" stroke="none" font-family="ui-monospace,monospace">1001</text></svg>',
+  "pi-bookmark": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h6.5M6 9l3 3-3 3"/><rect x="11" y="4" width="11" height="16" rx="2"/><text x="16.5" y="15.5" font-size="8" text-anchor="middle" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui,sans-serif">B</text></svg>',
+};
+function drawIcon(i: Element): void {
+  const key = Array.from(i.classList).find((c) => c in DRAWN);
+  i.classList.toggle("nkd-svg-i", !!key);
+  i.innerHTML = key ? DRAWN[key] : "";
+}
+
 function button(parent: HTMLElement, icon: string, title: string,
                 onClick: () => void): HTMLButtonElement {
   const b = el("button", "nkd-tl-btn", parent);
   b.title = title;
-  b.appendChild(el("i", icon));
+  drawIcon(b.appendChild(el("i", icon)));
   b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
   return b;
 }
@@ -714,6 +729,7 @@ export class VideoViewer {
       off: "pi pi-arrows-h", wipe: "pi pi-arrows-h", difference: "pi pi-clone",
       over: "pi pi-images", sheet: "pi pi-th-large",
     }[this.compare];
+    drawIcon(this.compareBtn.firstElementChild!);
     if (showing) this.syncReference(true);
     this.syncTags();
   }
@@ -962,7 +978,9 @@ export class VideoViewer {
       + px(css.columnGap) * Math.max(0, kids.length - 1);
     for (const k of kids) {
       sum += k.offsetWidth;
-      if (!k.querySelector(".pi-folder-open")) sum += px(getComputedStyle(k).marginLeft);
+      // The output island's auto margin reads back as all the free space: counting it made
+      // the minimum equal the current width, so the node could never shrink.
+      if (!k.classList.contains("nkd-vid-island-out")) sum += px(getComputedStyle(k).marginLeft);
     }
     return Math.ceil(sum);
   }
