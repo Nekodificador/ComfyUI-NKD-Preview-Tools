@@ -31,7 +31,7 @@ function adoptStyles(target: Document): void {
   const base = target.createElement("style");
   base.textContent =
     "html,body{margin:0;padding:0;height:100%;background:#16181d;overflow:hidden}" +
-    ".nkd-vid{height:100%;box-sizing:border-box;padding:6px;" +
+    `.nkd-vid{height:100%;box-sizing:border-box;padding:6px;min-width:${MIN_W}px;` +
     "display:flex;flex-direction:column;gap:6px}" +
     // Same reasoning as the :fullscreen rule: the width cap and aspect-ratio are written
     // INLINE from JS, so only !important can lift them, and here they must go - the window
@@ -40,6 +40,9 @@ function adoptStyles(target: Document): void {
     "max-width:none!important;aspect-ratio:auto!important}";
   target.head.appendChild(base);
 }
+
+/** Narrowest the floating window may be: the button bar on one line. */
+const MIN_W = 620;
 
 export interface Popout {
   close: () => void;
@@ -64,7 +67,7 @@ export async function openPopout(
   placeholder.className = "nkd-vid-away";
   placeholder.textContent = "playing in a floating window";
 
-  const width = Math.max(480, Math.round(root.clientWidth) || 640);
+  const width = Math.max(MIN_W, Math.round(root.clientWidth) || 640);
   const height = Math.max(360, Math.round(root.offsetHeight) || 480);
 
   let win: Window | null = null;
@@ -87,6 +90,15 @@ export async function openPopout(
   doc.body.appendChild(root);         // adopts the live element, state and all
   root.focus();
   onMoved();
+  // A PiP window cannot be stopped from getting narrower than the bar (no min size, and it
+  // only resizes on a user gesture), so below MIN_W the whole viewer is scaled down to fit.
+  const shrink = () => {
+    const z = Math.min(1, win!.innerWidth / MIN_W);
+    root.style.zoom = z < 1 ? String(z) : "";
+    root.style.height = z < 1 ? `${win!.innerHeight / z}px` : "";
+  };
+  win.addEventListener("resize", shrink);
+  shrink();
 
   let open = true;
   // Closing the page must not leave the viewer orphaned in a dead document. Kept in a
@@ -97,6 +109,7 @@ export async function openPopout(
     if (!open) return;
     open = false;
     window.removeEventListener("beforeunload", closeOnExit);
+    root.style.zoom = root.style.height = "";
     home.appendChild(root);           // back into the node, same element
     placeholder.remove();
     onMoved();

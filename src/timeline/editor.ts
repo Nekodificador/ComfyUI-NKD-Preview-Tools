@@ -1973,7 +1973,9 @@ export class TimelineEditor {
     let sum = px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth)
       + px(css.borderRightWidth) + px(css.columnGap) * kids.length;
     for (const k of kids) sum += k.offsetWidth;
-    return Math.ceil(sum);
+    // Plus whatever sits around the bar inside the widget (padding), or it ends up short.
+    const around = this.root.clientWidth - this.bar.offsetWidth;
+    return Math.ceil(sum + Math.max(0, around)) + 2;   // +2: offsetWidth rounds sub-pixel widths down
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────

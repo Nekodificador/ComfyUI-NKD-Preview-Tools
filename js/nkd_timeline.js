@@ -3161,7 +3161,8 @@ class TimelineEditor {
     const px = (v) => parseFloat(v) || 0;
     let sum = px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth) + px(css.columnGap) * kids.length;
     for (const k of kids) sum += k.offsetWidth;
-    return Math.ceil(sum);
+    const around = this.root.clientWidth - this.bar.offsetWidth;
+    return Math.ceil(sum + Math.max(0, around)) + 2;
   }
   // ── Render ──────────────────────────────────────────────────────────────────
   requestRender() {
@@ -5449,16 +5450,17 @@ function adoptStyles(target) {
     target.head.appendChild(node.cloneNode(true));
   }
   const base = target.createElement("style");
-  base.textContent = "html,body{margin:0;padding:0;height:100%;background:#16181d;overflow:hidden}.nkd-vid{height:100%;box-sizing:border-box;padding:6px;display:flex;flex-direction:column;gap:6px}.nkd-vid .nkd-vid-stage{flex:1 1 auto;min-height:0;max-width:none!important;aspect-ratio:auto!important}";
+  base.textContent = `html,body{margin:0;padding:0;height:100%;background:#16181d;overflow:hidden}.nkd-vid{height:100%;box-sizing:border-box;padding:6px;min-width:${MIN_W$2}px;display:flex;flex-direction:column;gap:6px}.nkd-vid .nkd-vid-stage{flex:1 1 auto;min-height:0;max-width:none!important;aspect-ratio:auto!important}`;
   target.head.appendChild(base);
 }
+const MIN_W$2 = 620;
 async function openPopout(root, title, onMoved) {
   const home = root.parentElement;
   if (!home) return null;
   const placeholder = document.createElement("div");
   placeholder.className = "nkd-vid-away";
   placeholder.textContent = "playing in a floating window";
-  const width = Math.max(480, Math.round(root.clientWidth) || 640);
+  const width = Math.max(MIN_W$2, Math.round(root.clientWidth) || 640);
   const height = Math.max(360, Math.round(root.offsetHeight) || 480);
   let win = null;
   const pip = window.documentPictureInPicture;
@@ -5482,6 +5484,13 @@ async function openPopout(root, title, onMoved) {
   doc.body.appendChild(root);
   root.focus();
   onMoved();
+  const shrink = () => {
+    const z = Math.min(1, win.innerWidth / MIN_W$2);
+    root.style.zoom = z < 1 ? String(z) : "";
+    root.style.height = z < 1 ? `${win.innerHeight / z}px` : "";
+  };
+  win.addEventListener("resize", shrink);
+  shrink();
   let open = true;
   const closeOnExit = () => {
     try {
@@ -5493,6 +5502,7 @@ async function openPopout(root, title, onMoved) {
     if (!open) return;
     open = false;
     window.removeEventListener("beforeunload", closeOnExit);
+    root.style.zoom = root.style.height = "";
     home.appendChild(root);
     placeholder.remove();
     onMoved();
@@ -5649,6 +5659,7 @@ class VideoViewer {
     /** C and D: two more takes, only on screen in the side-by-side mosaic (2×2). */
     __publicField(this, "extras");
     __publicField(this, "compareBtn");
+    __publicField(this, "fsBtn");
     __publicField(this, "compare", "off");
     /** "over": B laid on A with a blend mode and an opacity, the onion skin. */
     __publicField(this, "overBlend", "normal");
@@ -5760,7 +5771,7 @@ class VideoViewer {
       this.syncButtons();
       this.pushState();
     });
-    button(bar, "pi pi-window-maximize", "Full screen (F)", () => this.toggleFullscreen());
+    this.fsBtn = button(bar, "pi pi-window-maximize", "Full screen (F)", () => this.toggleFullscreen());
     button(
       bar,
       "pi pi-external-link",
@@ -6255,6 +6266,7 @@ class VideoViewer {
    */
   toggleFullscreen() {
     var _a, _b, _c;
+    if (this.root.ownerDocument !== document) return;
     if (document.fullscreenElement === this.root) {
       void ((_a = document.exitFullscreen) == null ? void 0 : _a.call(document).catch(() => {
       }));
@@ -6289,6 +6301,7 @@ class VideoViewer {
       this.applySeek();
       if (wasPlaying) void this.video.play().catch(() => {
       });
+      this.fsBtn.style.display = this.root.ownerDocument === document ? "" : "none";
       this.draw();
     };
     this.popout = await openPopout(this.root, "😺NKD Video Viewer / Saver", restore);
@@ -6425,7 +6438,8 @@ class VideoViewer {
       sum += k.offsetWidth;
       if (!k.classList.contains("nkd-vid-island-out")) sum += px(getComputedStyle(k).marginLeft);
     }
-    return Math.ceil(sum);
+    const around = this.root.clientWidth - this.bar.offsetWidth;
+    return Math.ceil(sum + Math.max(0, around)) + 2;
   }
   get lastFrame() {
     var _a;

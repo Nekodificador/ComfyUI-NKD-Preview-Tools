@@ -210,6 +210,7 @@ export class VideoViewer {
   /** C and D: two more takes, only on screen in the side-by-side mosaic (2×2). */
   private readonly extras: { video: HTMLVideoElement; tag: HTMLElement; side: "c" | "d" }[];
   private readonly compareBtn: HTMLButtonElement;
+  private readonly fsBtn: HTMLButtonElement;
   private compare: CompareMode = "off";
   /** "over": B laid on A with a blend mode and an opacity, the onion skin. */
   private overBlend = "normal";
@@ -332,7 +333,7 @@ export class VideoViewer {
       this.syncButtons();
       this.pushState();
     });
-    button(bar, "pi pi-window-maximize", "Full screen (F)", () => this.toggleFullscreen());
+    this.fsBtn = button(bar, "pi pi-window-maximize", "Full screen (F)", () => this.toggleFullscreen());
     button(bar, "pi pi-external-link",
       "Float in its own window — drag it to a second monitor",
       () => void this.togglePopout());
@@ -814,6 +815,9 @@ export class VideoViewer {
    * the arrows would go to the page instead.
    */
   private toggleFullscreen(): void {
+    // Only from the node. A floating window cannot go full screen, and carrying the viewer
+    // back into the page for it fought the float at every step - so the button is hidden there.
+    if (this.root.ownerDocument !== document) return;
     if (document.fullscreenElement === this.root) {
       void document.exitFullscreen?.().catch(() => {});
       return;
@@ -847,6 +851,7 @@ export class VideoViewer {
       this.seeking = false;
       this.applySeek();
       if (wasPlaying) void this.video.play().catch(() => {});
+      this.fsBtn.style.display = this.root.ownerDocument === document ? "" : "none";
       this.draw();
     };
     this.popout = await openPopout(this.root, "😺NKD Video Viewer / Saver", restore);
@@ -982,7 +987,9 @@ export class VideoViewer {
       // the minimum equal the current width, so the node could never shrink.
       if (!k.classList.contains("nkd-vid-island-out")) sum += px(getComputedStyle(k).marginLeft);
     }
-    return Math.ceil(sum);
+    // Plus whatever sits around the bar inside the widget (padding), or it ends up short.
+    const around = this.root.clientWidth - this.bar.offsetWidth;
+    return Math.ceil(sum + Math.max(0, around)) + 2;   // +2: offsetWidth rounds sub-pixel widths down
   }
 
   private get lastFrame(): number { return Math.max(0, (this.info?.frame_count ?? 1) - 1); }

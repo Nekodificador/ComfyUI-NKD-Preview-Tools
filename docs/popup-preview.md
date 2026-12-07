@@ -21,7 +21,6 @@ The node passes `image` through untouched, so it can sit inline in a chain (say 
 ## Opening it
 
 - Double-click the node, press **Q**, or use the button in the node.
-- **Full screen**: the button next to Tags puts the whole viewer on the screen, tools included. A Picture-in-Picture window cannot go full screen; use it from the floating panel or its own window.
 - Turn on `open_on_run` to have it open by itself when the node produces an image. It is off by default.
 - Turn on `auto_save` to file every image in the project folder as soon as the run finishes. It is off by default.
 - It opens as a Picture-in-Picture window where the browser supports it, and as a floating panel otherwise. Drag it to any monitor, or pop it out into its own window. Its size and position are remembered.

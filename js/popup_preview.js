@@ -340,7 +340,6 @@ const VIEWER_CSS = `
 .nkd-pv-viewer-root.cmp-sheet .nkd-pv-cur-badge{left:14px;right:auto}
 .nkd-pv-viewer-root.cmp-sheet:not(.holding-ref) .nkd-pv-ref-badge{left:calc(50% + 14px)}
 .nkd-pv-over-ctl{display:none;align-items:center;gap:4px}
-.nkd-pv-viewer-root:fullscreen{width:100vw;height:100vh;background:#050505}
 .nkd-pv-viewer-root.cmp-over .nkd-pv-over-ctl{display:inline-flex}
 .nkd-pv-over-sel{height:24px;background:#252830;border:1px solid #3a3d46;border-radius:4px;color:#c8d0e0;font:11px system-ui,sans-serif}
 .nkd-pv-over-op{width:70px}
@@ -460,12 +459,11 @@ const VIEWER_CSS = `
 // Inline SVG icons (consistent stroke, currentColor) — replaces emoji/box glyphs
 // that rendered at inconsistent sizes and baselines across platforms.
 const ICON = {
-    full:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9L4 4M4 4v5M4 4h5M15 9l5-5M20 4v5M20 4h-5M9 15l-5 5M4 20v-5M4 20h5M15 15l5 5M20 20v-5M20 20h-5"/></svg>',
     tags:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
     stamp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v5l-1 3h6v5H4v-5h6L9 8zM5 20h14"/></svg>',
     run:   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
-    fit:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="7" height="7" rx="1"/><path d="M3 3l3.5 3.5M7 3.5V7H3.5M21 3l-3.5 3.5M17 3.5V7h3.5M3 21l3.5-3.5M7 20.5V17H3.5M21 21l-3.5-3.5M17 20.5V17h3.5"/></svg>',
-    win:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+    fit:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/><path d="M7 16l3.5-3.5 2.5 2.5 2-2 2 2"/><circle cx="15" cy="9" r="1.3"/></svg>',
+    win:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="7" height="7" rx="1"/><path d="M3 3l3.5 3.5M7 3.5V7H3.5M21 3l-3.5 3.5M17 3.5V7h3.5M3 21l3.5-3.5M7 20.5V17H3.5M21 21l-3.5-3.5M17 20.5V17h3.5"/></svg>',
     save:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
     copy:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
     load:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>',
@@ -603,7 +601,6 @@ function createViewerDOM(opts = {}) {
                 <button class="nkd-pv-btn-100 nkd-pv-vbtn" title="Actual size (1)">${ICON.pixel}<span class="nkd-pv-lbl">1:1 Pixel</span></button>
                 <button class="nkd-pv-btn-adj nkd-pv-vbtn" title="Fit window to image">${ICON.win}<span class="nkd-pv-lbl">Fit Window</span></button>
                 <button class="nkd-pv-btn-tags nkd-pv-vbtn" title="Name each side: which image it is and its size">${ICON.tags}<span class="nkd-pv-lbl">Tags</span></button>
-                <button class="nkd-pv-btn-full nkd-pv-vbtn" title="Full screen (Esc leaves it)">${ICON.full}<span class="nkd-pv-lbl">Full screen</span></button>
             </div>
             <div class="nkd-pv-island nkd-pv-island-out">
                 <button class="nkd-pv-btn-run nkd-pv-vbtn" title="Queue this node (Shift+Q)" style="display:${onQueue ? '' : 'none'}">${ICON.run}<span class="nkd-pv-lbl">Run</span></button>
@@ -988,20 +985,6 @@ function createViewerDOM(opts = {}) {
         root.classList.toggle("tags-on", tagsOn);
         btnTags.classList.toggle("active", tagsOn);
     }
-    // Full screen, like the Video Viewer: the whole viewer, tool bar included. The picture is
-    // refitted once the size has changed (and again on the way out).
-    const btnFull = root.querySelector(".nkd-pv-btn-full");
-    btnFull.addEventListener("click", async () => {
-        const doc = root.ownerDocument;
-        try {
-            if (doc.fullscreenElement === root) await doc.exitFullscreen();
-            else await root.requestFullscreen();
-        } catch { /* a Picture-in-Picture window cannot go full screen */ }
-    });
-    root.ownerDocument.addEventListener("fullscreenchange", () => {
-        btnFull.classList.toggle("active", root.ownerDocument.fullscreenElement === root);
-        requestAnimationFrame(() => root._nkdFit?.());
-    });
     btnTags.addEventListener("click", () => {
         tagsOn = !tagsOn;
         localStorage.setItem("nkd_pv_tags", tagsOn ? "1" : "0");
@@ -2592,18 +2575,20 @@ function buildNodePanel(node) {
 
     // nkd-pp-bar: nowrap + max-content width, so the button row never wraps to a second line
     // and its intrinsic width can be measured (offsetWidth) to set the node's minimum.
-    const bar = _el("div", "nkd-tl-bar nkd-pp-bar", root);
-    _btn(bar, "pi-external-link", "Open the viewer window", () => openViewer(node));
-    _btn(bar, "pi-copy", "Copy the image to the clipboard",
+    // Same bar, islands and buttons as the Video Viewer.
+    const bar = _el("div", "nkd-tl-bar nkd-vid-bar nkd-pp-bar", root);
+    const tools = _el("div", "nkd-vid-island", bar);
+    _btn(tools, "pi-external-link", "Open the viewer window", () => openViewer(node));
+    _btn(tools, "pi-copy", "Copy the image to the clipboard",
          () => copyImageToClipboard(pop().currentUrl || _refUrl(currentRef(node, pop()))));
-    _btn(bar, "pi-save", "Save into the active project's folder",
+    _btn(tools, "pi-save", "Save into the active project's folder",
          () => void saveImage(pop(), node));
-    _btn(bar, "pi-share-alt", "Save a copy without the workflow inside (_share), to post it",
+    _btn(tools, "pi-share-alt", "Save a copy without the workflow inside (_share), to post it",
          () => void saveImage(pop(), node, true));
-    const star = _btn(bar, "pi-star", "Set as the primary preview",
+    const star = _btn(tools, "pi-star", "Set as the primary preview",
                       () => { setPrimary(isPrimary(node.id) ? null : node.id);
                               node.graph?.setDirtyCanvas(true, true); });
-    const chip = projectChip(bar);
+    const chip = projectChip(_el("div", "nkd-vid-island", bar));
 
     // Where the image is now, or where "save" would put it. A destination you cannot see
     // before you press the button is the thing this whole feature exists to fix.
