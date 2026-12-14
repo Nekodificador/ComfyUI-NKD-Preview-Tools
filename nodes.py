@@ -149,6 +149,8 @@ async def _nkd_ref_set_video(request: web.Request) -> web.Response:
     Resolution is as strict as the core's /view: the file must resolve inside one of
     ComfyUI's own directories, so a crafted request cannot point this at the filesystem.
     """
+    if _is_cross_site(request):
+        return web.Response(status=403, text="Cross-site requests are refused")
     try:
         body = await request.json()
     except Exception:
@@ -180,7 +182,7 @@ def _resolve_view(body: dict) -> tuple[str, str, str, str]:
     do not resolve at all. Same shape as `_nkd_ref_set_video` above - one helper now that
     three routes need it.
     """
-    filename = str(body.get("filename") or "")
+    filename = os.path.basename(str(body.get("filename") or ""))     # a name, as /view does
     subfolder = str(body.get("subfolder") or "")
     kind = str(body.get("type") or "output")
     if not filename or kind not in ("output", "temp", "input"):
@@ -242,7 +244,8 @@ async def _nkd_video_view_export(request: web.Request) -> web.Response:
     try:
         await asyncio.to_thread(nkd_video.export_view, a_path, b_path, dst, mode, **kw)
     except Exception as exc:  # a file the decoder cannot read: say so instead of a 500
-        return web.Response(status=422, text=f"Could not build the view: {exc}")
+        print(f"[NKD Video] view export failed ({exc!r})")
+        return web.Response(status=422, text="Could not build the view")
     return web.json_response(nkd_video._view_item(dst, "temp"))
 
 
@@ -253,6 +256,8 @@ async def _nkd_project_config(request: web.Request) -> web.Response:
 
 @routes.post("/nkd/project/active")
 async def _nkd_project_active(request: web.Request) -> web.Response:
+    if _is_cross_site(request):
+        return web.Response(status=403, text="Cross-site requests are refused")
     try:
         body = await request.json()
     except Exception:
@@ -269,6 +274,8 @@ async def _nkd_project_active(request: web.Request) -> web.Response:
 # Survives a restart, breaks again on the next reload. So: one path, one method.
 @routes.post("/nkd/project/save")
 async def _nkd_project_save(request: web.Request) -> web.Response:
+    if _is_cross_site(request):
+        return web.Response(status=403, text="Cross-site requests are refused")
     try:
         body = await request.json()
     except Exception:
@@ -311,6 +318,8 @@ async def _nkd_save(request: web.Request) -> web.Response:
     expanded, because only the frontend knows the node's title and the core expands its own
     date token at submit time.
     """
+    if _is_cross_site(request):
+        return web.Response(status=403, text="Cross-site requests are refused")
     try:
         body = await request.json()
     except Exception:
@@ -322,7 +331,12 @@ async def _nkd_save(request: web.Request) -> web.Response:
     except PermissionError as exc:
         return web.Response(status=403, text=str(exc))
 
-    full_folder, out_name, subfolder = _project_target(body, os.path.splitext(filename)[1] or ".png")
+    try:
+        full_folder, out_name, subfolder = _project_target(
+            body, os.path.splitext(filename)[1] or ".png")
+    except Exception as exc:  # the core refuses a folder outside output/
+        print(f"[NKD Projects] save target refused ({exc!r})")
+        return web.Response(status=400, text="Bad save target")
     os.makedirs(full_folder, exist_ok=True)
     shutil.copy2(src, os.path.join(full_folder, out_name))
     return web.json_response({"filename": out_name, "subfolder": subfolder, "type": "output",
@@ -365,7 +379,11 @@ async def _nkd_share(request: web.Request) -> web.Response:
     if kind == "output":
         full_folder = os.path.dirname(src)
     else:
-        full_folder, out_name, subfolder = _project_target(body, ext or ".png")
+        try:
+            full_folder, out_name, subfolder = _project_target(body, ext or ".png")
+        except Exception as exc:
+            print(f"[NKD Projects] share target refused ({exc!r})")
+            return web.Response(status=400, text="Bad save target")
         stem = os.path.splitext(out_name)[0]
     if not stem.endswith(nkd_video.SHARE_SUFFIX):       # sharing a share copy: same name
         stem = stem.rstrip("_") + nkd_video.SHARE_SUFFIX

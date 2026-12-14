@@ -831,12 +831,8 @@ def _resolve_input_path(filename: str, type_: str, subfolder: str) -> Optional[s
     if subfolder:
         base = os.path.join(base, subfolder)
     path = os.path.abspath(os.path.join(base, os.path.basename(filename)))
-    root = os.path.abspath(folder_paths.get_directory_by_type(type_ or "input"))
-    try:
-        # commonpath raises when the paths sit on different drives - that is a reject.
-        if os.path.commonpath([path, root]) != root:
-            return None
-    except ValueError:
+    root = folder_paths.get_directory_by_type(type_ or "input")
+    if not folder_paths.is_within_directory(root, path):
         return None
     return path if os.path.isfile(path) else None
 
@@ -877,7 +873,8 @@ def _register_routes() -> None:
             try:
                 return web.json_response(probe_media(path))
             except Exception as exc:  # noqa: BLE001 - an unreadable file must not 500
-                return web.json_response({"error": str(exc)}, status=422)
+                print(f"[NKD Timeline] probe failed ({exc!r})")
+                return web.json_response({"error": "unreadable"}, status=422)
     except Exception as exc:  # noqa: BLE001
         # The tests run without a server, so failing here is legitimate. But NOT
         # silently: registering too late (after the route table is frozen) raises exactly
@@ -918,6 +915,11 @@ def strip_frame(i: int, tiles: int, n: int) -> int:
     two ever disagree the overlay lands on a neighbouring frame, which is exactly the
     failure this whole layout exists to remove."""
     return min(n - 1, int((i + 0.5) * n / tiles))
+
+
+def _file_part(value: Any) -> str:
+    """`value` as a piece of a file name (ids and slot names arrive with the prompt)."""
+    return re.sub(r"[^\w.-]", "_", str(value))
 
 
 def write_strip(slot: str, obj: torch.Tensor, node_id: Any,
@@ -961,7 +963,7 @@ def write_strip(slot: str, obj: torch.Tensor, node_id: Any,
     # A fresh NAME every run rather than overwriting one: the browser would keep serving
     # the old bytes from its own HTTP cache, the exact trap the reload button's `_nkd`
     # counter exists for.
-    name = f"nkd_strip_{node_id}_{slot}_{_strip_seq}.png"
+    name = f"nkd_strip_{_file_part(node_id)}_{_file_part(slot)}_{_strip_seq}.png"
     Image.fromarray(sheet).save(os.path.join(out_dir, name), compress_level=1)
     return {"filename": name, "subfolder": "", "type": "temp",
             "tiles": tiles, "cols": cols,
@@ -1008,7 +1010,7 @@ def write_audio_preview(slot: str, audio: Mapping, node_id: Any) -> Optional[dic
     pcm = (wf[0].float().clamp(-1.0, 1.0) * 32767.0).round().to(torch.int16)  # [C, N]
     channels = int(pcm.shape[0])
     _strip_seq += 1
-    name = f"nkd_audio_{node_id}_{slot}_{_strip_seq}.wav"   # fresh name: HTTP cache
+    name = f"nkd_audio_{_file_part(node_id)}_{_file_part(slot)}_{_strip_seq}.wav"  # fresh: HTTP cache
     out_dir = folder_paths.get_temp_directory()
     os.makedirs(out_dir, exist_ok=True)
     with wave.open(os.path.join(out_dir, name), "wb") as f:

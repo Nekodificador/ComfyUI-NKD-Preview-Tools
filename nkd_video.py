@@ -113,8 +113,7 @@ def next_version(root: str, prefix: str, pad: int) -> int:
             continue
         folder = os.path.join(root, *fixed) if fixed else root
         # The prefix comes from a request: never list a folder outside the root.
-        real_root, real = os.path.realpath(root), os.path.realpath(folder)
-        if real != real_root and not real.startswith(real_root + os.sep):
+        if not folder_paths.is_within_directory(root, folder):
             return 1
         try:
             entries = os.listdir(folder)
@@ -1528,6 +1527,12 @@ class NKDVideoViewer(io.ComfyNode):
         # the split silently do nothing.
         full_folder, base, counter, subfolder, _ = folder_paths.get_save_image_path(
             prefix, folder, images.shape[2], images.shape[1])
+        # The preview copies reuse the subfolder under temp/, so keep it in normal form.
+        subfolder = os.path.relpath(full_folder, folder)
+        subfolder = "" if subfolder == "." else subfolder
+        preview_dir = os.path.join(folder_paths.get_temp_directory(), subfolder)
+        if not folder_paths.is_within_directory(folder_paths.get_temp_directory(), preview_dir):
+            raise ValueError("filename_prefix points outside the allowed folders")
         os.makedirs(full_folder, exist_ok=True)
         # `none` drops ComfyUI's _0001_ (4 digits since 2026-08-17, Neko's ask): once a version carries the uniqueness the counter
         # is just noise on a name you are about to drag into an edit.
@@ -1544,6 +1549,8 @@ class NKDVideoViewer(io.ComfyNode):
         seq_dir = os.path.join(full_folder, stem) if spec["ext"] == "png" else None
         file = f"{stem}.{spec['ext']}"
         path = seq_dir if seq_dir else os.path.join(full_folder, file)
+        if not folder_paths.is_within_directory(folder, path):
+            raise ValueError("filename_prefix points outside the allowed folders")
 
         metadata = None
         if not args.disable_metadata:
@@ -1634,9 +1641,8 @@ class NKDVideoViewer(io.ComfyNode):
 
         # Preview artefacts (the player's own copy, the poster) are for the node's player,
         # not part of the render, so they go to temp/ - which ComfyUI empties - under the
-        # same subfolder, and output/ holds only what was asked for. `subfolder` already
-        # passed get_save_image_path's containment check.
-        preview_dir = os.path.join(folder_paths.get_temp_directory(), subfolder)
+        # same subfolder (`preview_dir`, checked above), and output/ holds only what was
+        # asked for.
 
         # What the player plays when the render itself won't do: the whole clip while a
         # trim is set, or a transparent one where the format can't show alpha (h264 has
