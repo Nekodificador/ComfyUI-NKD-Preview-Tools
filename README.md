@@ -36,6 +36,8 @@ viewing from now on.
 | [😺NKD Reference](docs/reference.md) | Sets the image, mask or video that the other nodes compare against. |
 | [😺NKD Live Preview](docs/live-preview.md) | Live sampling previews on the server, with clips and sound for video models, shown by the viewers above. |
 
+Three example workflows come with the pack, in ComfyUI's template browser. They need no models and run as they are.
+
 ---
 
 ## 🛠️ Installation

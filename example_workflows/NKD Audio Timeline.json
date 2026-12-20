@@ -1,0 +1,381 @@
+{
+  "revision": 0,
+  "last_node_id": 5,
+  "last_link_id": 3,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "EmptyAudio",
+      "pos": [
+        0,
+        340
+      ],
+      "size": [
+        270,
+        106
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "EmptyAudio"
+      },
+      "inputs": [
+        {
+          "localized_name": "duración",
+          "name": "duration",
+          "type": "FLOAT",
+          "widget": {
+            "name": "duration"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "tasa_de_muestreo",
+          "name": "sample_rate",
+          "type": "INT",
+          "widget": {
+            "name": "sample_rate"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "canales",
+          "name": "channels",
+          "type": "INT",
+          "widget": {
+            "name": "channels"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "AUDIO",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "widgets_values": [
+        2,
+        44100,
+        2
+      ],
+      "widgets_values_named": {
+        "duration": 2,
+        "sample_rate": 44100,
+        "channels": 2
+      }
+    },
+    {
+      "id": 2,
+      "type": "EmptyAudio",
+      "pos": [
+        0,
+        500
+      ],
+      "size": [
+        270,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "EmptyAudio"
+      },
+      "inputs": [
+        {
+          "localized_name": "duración",
+          "name": "duration",
+          "type": "FLOAT",
+          "widget": {
+            "name": "duration"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "tasa_de_muestreo",
+          "name": "sample_rate",
+          "type": "INT",
+          "widget": {
+            "name": "sample_rate"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "canales",
+          "name": "channels",
+          "type": "INT",
+          "widget": {
+            "name": "channels"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "AUDIO",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "widgets_values": [
+        3,
+        44100,
+        2
+      ],
+      "widgets_values_named": {
+        "duration": 3,
+        "sample_rate": 44100,
+        "channels": 2
+      }
+    },
+    {
+      "id": 3,
+      "type": "NKDAudioTimeline",
+      "pos": [
+        480,
+        0
+      ],
+      "size": [
+        737,
+        383
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "NKDAudioTimeline",
+        "nkdSchema": 1,
+        "nkdView": {
+          "zoom": 1,
+          "scroll": 0,
+          "playhead": 0
+        }
+      },
+      "inputs": [
+        {
+          "name": "media",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "localized_name": "media_0",
+          "name": "media.media_0",
+          "shape": 7,
+          "type": "AUDIO,VIDEO",
+          "link": 1
+        },
+        {
+          "localized_name": "media_1",
+          "name": "media.media_1",
+          "shape": 7,
+          "type": "AUDIO,VIDEO",
+          "link": 2
+        },
+        {
+          "localized_name": "media_2",
+          "name": "media.media_2",
+          "shape": 7,
+          "type": "AUDIO,VIDEO",
+          "link": null
+        },
+        {
+          "localized_name": "fps",
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "start_frame",
+          "name": "start_frame",
+          "type": "INT",
+          "widget": {
+            "name": "start_frame"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "frame_count",
+          "name": "frame_count",
+          "type": "INT",
+          "widget": {
+            "name": "frame_count"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "import_mode",
+          "name": "import_mode",
+          "type": "COMBO",
+          "widget": {
+            "name": "import_mode"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            3
+          ]
+        },
+        {
+          "localized_name": "audio_ranges",
+          "name": "audio_ranges",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "localized_name": "duration",
+          "name": "duration",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "localized_name": "frame_count",
+          "name": "frame_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "localized_name": "fps",
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "{\"v\":1,\"clips\":[],\"masks\":[],\"tracks\":[],\"audio\":[{\"id\":\"c6nhl7\",\"src\":\"media_0\",\"start\":0,\"trimIn\":0,\"length\":48,\"gain\":1},{\"id\":\"c756ow\",\"src\":\"media_1\",\"start\":48,\"trimIn\":0,\"length\":72,\"gain\":1}],\"ui\":{}}",
+        24,
+        0,
+        0,
+        "append",
+        "{\"v\":1,\"clips\":[],\"masks\":[],\"tracks\":[],\"audio\":[{\"id\":\"c6nhl7\",\"src\":\"media_0\",\"start\":0,\"trimIn\":0,\"length\":48,\"gain\":1},{\"id\":\"c756ow\",\"src\":\"media_1\",\"start\":48,\"trimIn\":0,\"length\":72,\"gain\":1}],\"ui\":{}}"
+      ],
+      "widgets_values_named": {
+        "timeline": "{\"v\":1,\"clips\":[],\"masks\":[],\"tracks\":[],\"audio\":[{\"id\":\"c6nhl7\",\"src\":\"media_0\",\"start\":0,\"trimIn\":0,\"length\":48,\"gain\":1},{\"id\":\"c756ow\",\"src\":\"media_1\",\"start\":48,\"trimIn\":0,\"length\":72,\"gain\":1}],\"ui\":{}}",
+        "fps": 24,
+        "start_frame": 0,
+        "frame_count": 0,
+        "import_mode": "append",
+        "nkd_timeline": "{\"v\":1,\"clips\":[],\"masks\":[],\"tracks\":[],\"audio\":[{\"id\":\"c6nhl7\",\"src\":\"media_0\",\"start\":0,\"trimIn\":0,\"length\":48,\"gain\":1},{\"id\":\"c756ow\",\"src\":\"media_1\",\"start\":48,\"trimIn\":0,\"length\":72,\"gain\":1}],\"ui\":{}}"
+      }
+    },
+    {
+      "id": 4,
+      "type": "PreviewAudio",
+      "pos": [
+        1270,
+        0
+      ],
+      "size": [
+        270,
+        296
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PreviewAudio"
+      },
+      "inputs": [
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 3
+        },
+        {
+          "localized_name": "interfaz_de_audio",
+          "name": "audioUI",
+          "type": "AUDIO_UI",
+          "widget": {
+            "name": "audioUI"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "type": "AUDIO",
+          "links": null
+        }
+      ],
+      "widgets_values": [],
+      "widgets_values_named": {}
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        420,
+        290
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "About this workflow",
+      "widgets_values": [
+        "## Audio Timeline\n\nTwo sounds, one after the other. They are silent so the workflow runs as it is: replace each **Empty Audio** with a **Load Audio**, or with a **Load Video** to use its sound.\n\n- Press **Run** once to see each sound at its full length.\n- Drag the edges to trim and the line across the clip to set its level.\n- Pull the round handles at the top corners for the fades.\n- **W** cuts at the playhead.\n- Set `import_mode` to `stack` before connecting to lay sounds over each other."
+      ],
+      "widgets_values_named": {
+        "text": "## Audio Timeline\n\nTwo sounds, one after the other. They are silent so the workflow runs as it is: replace each **Empty Audio** with a **Load Audio**, or with a **Load Video** to use its sound.\n\n- Press **Run** once to see each sound at its full length.\n- Drag the edges to trim and the line across the clip to set its level.\n- Pull the round handles at the top corners for the fades.\n- **W** cuts at the playhead.\n- Set `import_mode` to `stack` before connecting to lay sounds over each other."
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      3,
+      1,
+      "AUDIO"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      2,
+      "AUDIO"
+    ],
+    [
+      3,
+      3,
+      0,
+      4,
+      0,
+      "AUDIO"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4
+}
