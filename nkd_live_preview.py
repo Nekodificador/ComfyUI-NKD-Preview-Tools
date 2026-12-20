@@ -50,6 +50,11 @@ except ImportError:          # tests import this file loose
     PromptServer = None
 
 try:
+    from .nkd_projects import local_routes_enabled
+except ImportError:          # same
+    from nkd_projects import local_routes_enabled
+
+try:
     import av
 except ImportError:
     av = None
@@ -114,7 +119,7 @@ def _broadcast(payload):
 
 
 if PromptServer is not None and getattr(PromptServer, "instance", None) is not None:
-    _routes = PromptServer.instance.routes
+    _routes = PromptServer.instance.routes if local_routes_enabled() else web.RouteTableDef()
     if not getattr(PromptServer.instance, "_nkd_live_preview_prompt_hook", False):
         PromptServer.instance._nkd_live_preview_prompt_hook = True      # once, across hot reloads
         PromptServer.instance.add_on_prompt_handler(_on_prompt)

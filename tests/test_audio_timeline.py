@@ -225,6 +225,16 @@ def test_execute_reports_a_duration_that_matches_the_frames():
     assert torch.equal(a["audio"]["waveform"], b["audio"]["waveform"])
 
 
+def test_a_guessed_length_plays_the_whole_sound():
+    """Twin of the same test in test_timeline.py: 24 frames is where the editor puts a
+    sound it could not read, not how long the sound is."""
+    tl = dumps({"audio": [clip(length=24, auto=True), clip(src="media_1", start=24, length=5)]})
+    o = outs(NKDAudioTimeline.execute({"media_0": tone(1.0, 400), "media_1": tone(0.5, 400)},
+                                      tl, FPS, 0, 0))
+    assert o["frame_count"] == 45                # 4 s of sound, then the 5 frames after it
+    assert o["audio_ranges"] == ""
+
+
 def test_nothing_connected_at_all():
     o = outs(NKDAudioTimeline.execute({}, "", FPS, 0, 24))
     assert o["frame_count"] == 24

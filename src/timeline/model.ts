@@ -19,6 +19,13 @@ export type Clip = {
   start: number;    // frame on the timeline
   trimIn: number;   // frame inside the source
   length: number;   // duration in timeline frames
+  /** `length` is a placeholder: the source could not be measured when the clip landed.
+   *  Resolved by `settleClips`, and by the backend when it renders first. Dropped the
+   *  moment the user cuts the clip - from then on the length is theirs. */
+  auto?: boolean;
+  /** Cadence `trimIn` is counted in, while the source's own rate is unknown. Absent means
+   *  real source frames, which is what every clip placed on a measured file has. */
+  rate?: number;
   /** Silences this clip's own audio. Only meaningful where there is any. */
   muted?: boolean;
   /**
@@ -73,6 +80,7 @@ export type AudioClip = {
   start: number;
   trimIn: number;
   length: number;
+  auto?: boolean;   // see `Clip.auto`
   gain: number;
   muted?: boolean;
   fadeIn?: number;
@@ -635,6 +643,8 @@ function parseClipList(raw: any): Clip[] {
       start: Math.max(0, int(c.start)),
       trimIn: Math.max(0, int(c.trimIn)),
       length,
+      ...(c.auto === true ? { auto: true } : {}),
+      ...(num(c.rate) > 0 ? { rate: num(c.rate) } : {}),
       ...(c.muted ? { muted: true } : {}),
       ...(c.audioOnly ? { audioOnly: true } : {}),
       ...fadeFields(c, length),
@@ -685,6 +695,7 @@ export function parseTimeline(raw: string | null | undefined): Timeline {
         start: Math.max(0, int(a.start)),
         trimIn: Math.max(0, int(a.trimIn)),
         length,
+        ...(a.auto === true ? { auto: true } : {}),
         gain: num(a.gain, 1),
         ...(a.muted ? { muted: true } : {}),
         ...fadeFields(a, length),
@@ -707,6 +718,8 @@ export function serialiseTimeline(t: Timeline): string {
   const plain = (c: Clip) => ({
     id: c.id, src: c.src, track: c.track,
     start: c.start, trimIn: c.trimIn, length: c.length,
+    ...(c.auto ? { auto: true } : {}),
+    ...(c.rate ? { rate: c.rate } : {}),
     ...(c.muted ? { muted: true } : {}),   // omitted when false: keeps the JSON small
     ...(c.audioOnly ? { audioOnly: true } : {}),
     ...(c.gain !== undefined && c.gain !== 1 ? { gain: c.gain } : {}),
@@ -723,6 +736,7 @@ export function serialiseTimeline(t: Timeline): string {
     audio: t.audio.map((a) => ({
       id: a.id, src: a.src, start: a.start,
       trimIn: a.trimIn, length: a.length, gain: a.gain,
+      ...(a.auto ? { auto: true } : {}),
       ...(a.track ? { track: a.track } : {}),
       ...(a.muted ? { muted: true } : {}),
       ...(a.fadeIn ? { fadeIn: a.fadeIn } : {}),
@@ -891,6 +905,7 @@ export function moveClip(clip: Clip, start: number, track: number): void {
 /** Trim the left edge: moves `start` and `trimIn` together so the content does not slide
  *  under the cut. Respects how much source material lies before it. */
 export function trimStart(clip: Clip, newStart: number, srcFps: number, fps: number): void {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const end = clip.start + clip.length;
   const minStart = clip.start - Math.floor(clip.trimIn / (ratio || 1));
@@ -909,6 +924,7 @@ export function trimStart(clip: Clip, newStart: number, srcFps: number, fps: num
 /** Trim the right edge: only the duration changes. */
 export function trimEnd(clip: Clip, newEnd: number, srcFrames: number,
                         srcFps: number, fps: number): void {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const maxLen = srcFrames > 0
     ? Math.max(1, Math.floor((srcFrames - clip.trimIn) / (ratio || 1)))
@@ -970,6 +986,7 @@ export function rollEdit(left: Clip, right: Clip, frame: number, fps: number,
 export function splitClip(clip: Clip, frame: number, srcFps: number, fps: number): Clip | null {
   const at = Math.round(frame);
   if (!(at > clip.start && at < clip.start + clip.length)) return null;
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const leftLen = at - clip.start;
   const right: Clip = {
@@ -997,6 +1014,7 @@ export function splitClip(clip: Clip, frame: number, srcFps: number, fps: number
  *  "Same slot, different part of the source" - constant use in video-to-video. */
 export function slipClip(clip: Clip, deltaFrames: number, srcFrames: number,
                           srcFps: number, fps: number): void {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const used = Math.ceil(clip.length * ratio);
   const maxTrim = srcFrames > 0 ? Math.max(0, srcFrames - used) : Number.MAX_SAFE_INTEGER;
@@ -1118,6 +1136,7 @@ export function clampClipsToSources(t: Timeline, fps: number,
   let changed = false;
   for (const lane of allLanes(t)) {
     for (const c of lane) {
+      if (c.auto) continue;               // a placeholder: `settleClips` owns it
       const srcFrames = srcFramesFor(c);
       if (srcFrames === null || srcFrames <= 0) continue;
       const ratio = (rateFor(c) || fps) / (fps || 1);
@@ -1134,6 +1153,61 @@ export function clampClipsToSources(t: Timeline, fps: number,
       }
     }
   }
+  return changed;
+}
+
+/**
+ * Give every clip that landed on a placeholder length (`auto`) its real one, and turn a
+ * `trimIn` counted before the source's rate was known into real source frames.
+ *
+ * MIRRORED by `settle_clips` in nkd_timeline.py, which does the same when the backend gets
+ * there first - so the render and the timeline it leaves behind agree.
+ *
+ * Clips butted against one that changes move with its end, in every lane, so a sequence
+ * stays a sequence. Anything the user parked elsewhere, and every cut they made, stays put.
+ *
+ * `known` answers {frames, rate} for a MEASURED source only, null while it is a guess.
+ * Returns true if anything changed.
+ */
+export function settleClips(t: Timeline, fps: number,
+                            known: (c: Clip) => { frames: number; rate: number } | null): boolean {
+  let changed = false;
+  const all = allLanes(t).flat();
+  for (const c of all) {
+    const k = c.rate ? known(c) : null;
+    if (!k || !(k.rate > 0)) continue;
+    c.trimIn = Math.floor(c.trimIn * (k.rate / c.rate!) + 0.5);
+    delete c.rate;
+    changed = true;
+  }
+  const todo = all.filter((c) => c.auto && known(c));
+  while (todo.length) {
+    const end = Math.min(...todo.map((c) => c.start + c.length));
+    const group = todo.filter((c) => c.start + c.length === end);
+    for (const c of group) {
+      const k = known(c)!;
+      c.length = Math.max(1, Math.floor(k.frames / ((k.rate || fps) / fps)));
+      delete c.auto;
+      clampFades(c);
+      pruneMarkers(c);
+      todo.splice(todo.indexOf(c), 1);
+    }
+    changed = true;
+    // Where the sequence resumes: the picture's end, sound only counts when it is alone
+    // (the two can differ by a frame). Someone else still ending here means the followers
+    // are butted to that one, not to us.
+    const pics = group.filter((c) => !(t.audio as unknown as Clip[]).includes(c));
+    const held = all.some((c) => !group.includes(c) && c.start + c.length === end);
+    const delta = Math.max(...(pics.length ? pics : group).map((c) => c.start + c.length)) - end;
+    if (held || !delta) continue;
+    const edges = new Set([end]);
+    for (const c of all.filter((x) => !group.includes(x)).sort((a, b) => a.start - b.start)) {
+      if (!edges.has(c.start)) continue;
+      edges.add(c.start + c.length);
+      c.start += delta;
+    }
+  }
+  if (changed) sortClips(t);
   return changed;
 }
 
@@ -1166,6 +1240,7 @@ export function expandClipsToSources(t: Timeline, fps: number,
       const ratio = (rateFor(c) || fps) / (fps || 1);
       const full = Math.max(1, Math.floor(srcFrames / (ratio || 1)));
       if (c.trimIn === 0 && c.length === full) continue;
+      delete c.auto;
       // Markers are offsets from `start` and the clip only grows here, so they stay put -
       // except where a dropped trim slides the picture under them.
       if (c.trimIn !== 0) c.markers = [];

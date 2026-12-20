@@ -15,6 +15,7 @@ import { api } from "../comfyRuntime";
 import { type MediaRef, ensureThumbnails, thumbnailAt, viewUrl } from "../timeline/media";
 import { type Popout, openPopout } from "./popout";
 import { projectChip, shareCopy } from "../projects";
+import { activeRef, setActiveRef } from "../refs";
 import { trackedChip } from "../labels";
 import { type RelayFeed, type RelayStep, drawSteps, relayMediaUrl, stepAtX, stepText } from "../livePreview";
 
@@ -59,12 +60,10 @@ export interface VideoInfo {
   poster?: MediaRef | null;
   format: string;
   size: number;
-  /** Absolute path on the server, for the copy button. */
-  path?: string;
   /** The version `auto`/`manual` actually used, when versioning is on. */
   version?: number | null;
   /** The reference WIRED into the node, already encoded to something seekable. Absent
-   *  when nothing is connected, in which case the global slot stands in. */
+   *  when nothing is connected, in which case the active reference stands in. */
   reference?: MediaRef | null;
   /** C and D of the side-by-side mosaic, null where not wired. */
   compare?: (MediaRef | null)[];
@@ -382,6 +381,7 @@ export class VideoViewer {
     // A real <a download>: no fetch, no blob, and the browser's own save dialog.
     this.link = el("a", "nkd-tl-btn", bar);
     this.link.title = "Save a copy — Shift+click: save the clip as you see it (compare, tags, counter)";
+    this.link.target = "_blank";         // a file kept elsewhere opens beside the graph, not over it
     this.link.appendChild(el("i", "pi pi-download"));
     this.link.addEventListener("click", (e) => {
       if (!e.shiftKey) return;           // a plain click downloads the render, as always
@@ -390,7 +390,7 @@ export class VideoViewer {
       void this.saveView();
     });
     button(bar, "pi pi-share-alt", "Save a copy without the workflow inside (_share), to post it",
-      () => void this.shareClean());
+      () => void this.shareClean()).classList.add("nkd-local");
     this.chip = projectChip(bar);
     // Every mark in the graph, listed here so untracking never means hunting the node.
     this.labelsChip = trackedChip(bar);
@@ -439,7 +439,7 @@ export class VideoViewer {
     // guesswork, and the version is only decided at execute time (by scanning the folder),
     // so this is the only honest moment to show it.
     this.pathLine = el("div", "nkd-vid-path", this.root);
-    this.pathLine.title = "Click to copy the full path";
+    this.pathLine.title = "Click to copy";
     this.pathLine.addEventListener("click", () => {
       void navigator.clipboard?.writeText(this.pathLine.dataset.full || "");
       const was = this.pathLine.textContent;
@@ -449,8 +449,7 @@ export class VideoViewer {
 
     this.applySound();
     this.syncButtons();
-    // A compare mode restored from the workflow has to re-fetch the reference: the slot
-    // lives on the server and survives nothing but the session.
+    // A compare mode restored from the workflow has to look the reference up again.
     if (this.compare !== "off") void this.loadReference();
     else this.applyCompare();
     this.wire();
@@ -520,7 +519,7 @@ export class VideoViewer {
     this.link.setAttribute("download", shown);
     const where = `${ref.type}/${ref.subfolder ? ref.subfolder + "/" : ""}${shown}`;
     this.pathLine.textContent = where;
-    this.pathLine.dataset.full = info.path || where;
+    this.pathLine.dataset.full = where;
     this.syncButtons();
     this.draw();
     // A fresh render is the "after"; the reference may have been set since the last run.
@@ -631,20 +630,15 @@ export class VideoViewer {
     this.applyCompare();
   }
 
-  /** Fetch whatever the global reference slot currently points at. */
+  /** Show the active reference, if there is one and it still opens. */
   async loadReference(): Promise<void> {
     // A wired reference wins, so this must never quietly replace it - every caller that
     // asks for a reference (restoring a saved compare mode, cycling C, holding B) comes
     // through here.
     if (this.wired) { this.showReference(this.wired); return; }
-    try {
-      const r = await api.fetchApi("/nkd/ref/get_video");
-      if (!r.ok) { this.hasRef = false; this.applyCompare(); return; }
-      this.showReference(await r.json());
-      return;
-    } catch {
-      this.hasRef = false;
-    }
+    const ref = await activeRef("video");
+    if (ref) { this.showReference(ref); return; }
+    this.hasRef = false;
     this.applyCompare();
   }
 
@@ -656,28 +650,20 @@ export class VideoViewer {
     try {
       const saved = await shareCopy(this.ref);
       this.flash(`share copy: ${saved.filename}`);
-    } catch {
-      this.flash("could not write the share copy");
+    } catch (e) {
+      this.flash(`could not write the share copy: ${(e as Error).message}`.slice(0, 120));
     }
   }
 
   async setAsReference(): Promise<void> {
     if (!this.ref) return;
-    try {
-      await api.fetchApi("/nkd/ref/set_video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(this.ref),
-      });
-      await this.loadReference();
-      // The button still sets the GLOBAL slot, which other viewers read - but this one is
-      // wired, so nothing here will change. Saying so beats a button that reports success
-      // and visibly does nothing.
-      this.flash(this.wired ? "set for other viewers (this one is wired)"
-        : "reference set");
-    } catch {
-      this.flash("could not set reference");
-    }
+    setActiveRef("video", this.ref);
+    await this.loadReference();
+    // The button still sets the reference every unwired viewer uses - but this one is
+    // wired, so nothing here will change. Saying so beats a button that reports success
+    // and visibly does nothing.
+    this.flash(this.wired ? "set for other viewers (this one is wired)"
+      : this.hasRef ? "reference set" : "this browser cannot play that render");
   }
 
   private cycleCompare(): void {
@@ -889,6 +875,8 @@ export class VideoViewer {
           counter_from: this.showCounter ? this.firstFrame : null,
         }),
       });
+      // The route itself never answers these two: that is a server without it.
+      if (res.status === 404 || res.status === 405) throw new Error("not available on this server");
       if (!res.ok) throw new Error(await res.text());
       const item = await res.json();
       const link = document.createElement("a");

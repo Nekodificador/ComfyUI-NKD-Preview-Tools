@@ -15,6 +15,8 @@ import { api } from "../comfyRuntime";
 import { type ChannelEnvelope, buildEnvelope } from "./waveform";
 
 export type MediaRef = { filename: string; subfolder: string; type: string };
+/** `fps` and `frame_count` are 0 when only the browser could look at the file: a <video>
+ *  knows how long it lasts and how big it is, not its cadence. */
 export type MediaInfo = {
   fps: number; frame_count: number; duration: number; width: number; height: number;
 };
@@ -168,14 +170,36 @@ export function probe(ref: MediaRef): Promise<MediaInfo | null> {
   });
   const p = api.fetchApi(`/nkd/timeline/probe?${q}`)
     .then((r: Response) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((info: MediaInfo | null) => (info && info.frame_count > 0 ? info : measure(ref)))
     .then((info: MediaInfo | null) => {
-      if (info && info.frame_count > 0) infoCache.set(key, info);
+      if (info) infoCache.set(key, info);
       return info;
     })
-    .catch(() => null)
     .finally(() => infoPending.delete(key));
   infoPending.set(key, p);
   return p;
+}
+
+/** What the browser itself can tell about a file the server did not measure. */
+export function measure(ref: MediaRef): Promise<MediaInfo | null> {
+  return new Promise((resolve) => {
+    const el = document.createElement("video");
+    const done = () => {
+      window.clearTimeout(timer);
+      const ok = el.videoWidth > 0 && Number.isFinite(el.duration) && el.duration > 0;
+      resolve(ok ? { fps: 0, frame_count: 0, duration: el.duration,
+                     width: el.videoWidth, height: el.videoHeight } : null);
+      el.removeAttribute("src");
+      el.load();
+    };
+    const timer = window.setTimeout(done, 10000);   // neither event: never hang a clip
+    el.addEventListener("loadedmetadata", done, { once: true });
+    el.addEventListener("error", done, { once: true });
+    el.preload = "metadata";
+    el.muted = true;
+    el.src = viewUrl(ref);
+  });
 }
 
 export const cachedInfo = (ref: MediaRef): MediaInfo | undefined =>
@@ -233,7 +257,6 @@ export class VideoPool {
     el.muted = true;           // sin esto el navegador bloquea cualquier reproducción
     el.playsInline = true;
     el.preload = "auto";
-    el.crossOrigin = "anonymous";
     const entry: Pooled = {
       el, good: document.createElement("canvas"), hasGood: false, wantTime: -1,
       sentTime: -1, seeking: false, guard: 0,
@@ -479,7 +502,6 @@ export function ensureThumbnails(ref: MediaRef, info: MediaInfo,
     el.src = viewUrl(ref);
     el.muted = true;
     el.preload = "auto";
-    el.crossOrigin = "anonymous";
     const duration = info.duration || 1;
     const n = thumbCount(duration);
     let i = 0;
@@ -549,7 +571,6 @@ export function adoptStrip(ref: MediaRef, info: MediaInfo, tiles: number, cols: 
   const strip: Thumb[] = [];
   thumbCache.set(key, strip);
   const img = new Image();
-  img.crossOrigin = "anonymous";
   img.onload = () => {
     const rows = Math.max(1, Math.ceil(tiles / cols));
     const tw = img.width / cols;

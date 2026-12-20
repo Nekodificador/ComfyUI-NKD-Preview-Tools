@@ -64,9 +64,9 @@ export interface PlayerHost {
   seek(frame: number): void;
   /** Clips resolve to a decoded buffer through here; null when unresolved. */
   audioRefFor(src: string): MediaRef | null;
-  /** Native rate of a source. A video's trimIn is in SOURCE frames, so its audio offset
-   *  needs that rate; a tensor or audio clip runs at the timeline rate. */
-  srcFpsFor(src: string): number;
+  /** The cadence a picture clip's trimIn is counted in, which its audio offset needs; an
+   *  audio clip runs at the timeline rate. */
+  srcFpsFor(c: { src: string; rate?: number }): number;
 }
 
 export class Transport {
@@ -208,7 +208,7 @@ export class Transport {
 
     // Both lanes: the audio track AND the videos' own sound, which is what the backend
     // mixes too. Without the second one, playing a clip with dialogue is silent.
-    const lanes: { src: string; start: number; trimIn: number; length: number;
+    const lanes: { src: string; rate?: number; start: number; trimIn: number; length: number;
                    gain?: number; fadeIn?: number; fadeOut?: number;
                    muted?: boolean; sourceRate: boolean }[] = [
       ...tl.audio.map((a) => ({ ...a, sourceRate: false })),
@@ -234,7 +234,7 @@ export class Transport {
       const from = Math.max(a.start, now);
       const when = ctx.currentTime + (from - now) / fps;
       // A video's trimIn counts SOURCE frames; an audio clip's counts timeline frames.
-      const rate = a.sourceRate ? this.host.srcFpsFor(a.src) || fps : fps;
+      const rate = a.sourceRate ? this.host.srcFpsFor(a) || fps : fps;
       const offset = a.trimIn / rate + (from - a.start) / fps;
       const duration = (clipEnd - from) / fps;
       if (duration <= 0 || offset >= buf.duration) continue;

@@ -22,6 +22,7 @@ import json
 import math
 import re
 import os
+import uuid
 from collections.abc import Mapping
 from typing import Any, NamedTuple, Optional
 
@@ -258,6 +259,8 @@ def _parse_clips(raw_list: Any) -> list[dict]:
             "start": max(0, _int(c.get("start"))),
             "trimIn": max(0, _int(c.get("trimIn"))),
             "length": length,
+            "auto": c.get("auto") is True,
+            "rate": max(0.0, _float(c.get("rate"))),
             "muted": bool(c.get("muted")),
             "audioOnly": bool(c.get("audioOnly")),
             "markers": markers,
@@ -331,6 +334,7 @@ def parse_timeline(raw: Any) -> dict:
             "start": max(0, _int(a.get("start"))),
             "trimIn": max(0, _int(a.get("trimIn"))),
             "length": length,
+            "auto": a.get("auto") is True,
             "muted": bool(a.get("muted")),
             "markers": sorted({m for m in (_int(v, -1) for v in a.get("markers") or [])
                                if 0 <= m < length}),
@@ -385,6 +389,60 @@ def timeline_span(*lanes: list[dict]) -> int:
     """Last frame occupied by any lane."""
     ends = [c["start"] + c["length"] for lane in lanes for c in lane]
     return max(ends) if ends else 0
+
+
+def full_length(frames: int, rate: float, fps: float) -> int:
+    """A whole source in TIMELINE frames. Same floor as the editor's clamp."""
+    return max(1, int(math.floor(frames / ((rate or fps) / fps))))
+
+
+def audio_frames(audio: Mapping, fps: float) -> int:
+    """How many timeline frames a sound lasts."""
+    return max(1, int(math.floor(
+        audio["waveform"].shape[-1] / int(audio["sample_rate"]) * fps + 0.5)))
+
+
+def settle_clips(pictures: list[list[dict]], audio: list[dict], fps: float, known) -> None:
+    """Give every clip that landed on a placeholder length (`auto`) its real one, in place.
+
+    The editor places a source it could not measure - another node's frames, a file it
+    cannot read - on a guess, and says so. Rendering the guess cut the material short with
+    no error. MIRROR of `settleClips` in `src/timeline/model.ts`, where the rule for the
+    clips butted against one that changes is explained; keep the two in step.
+
+    `known(clip)` -> (frames, rate), or None for a source that is not connected. Clips
+    without the marks are never touched.
+    """
+    everything = [c for lane in pictures for c in lane] + list(audio)
+    for c in everything:
+        if c.get("rate") and known(c):
+            c["trimIn"] = int(math.floor(c["trimIn"] * (known(c)[1] / c["rate"]) + 0.5))
+            c["rate"] = 0.0
+    end_of = lambda c: c["start"] + c["length"]  # noqa: E731
+    todo = [c for c in everything if c.get("auto") and known(c)]
+    while todo:
+        end = min(end_of(c) for c in todo)
+        group = [c for c in todo if end_of(c) == end]
+        todo = [c for c in todo if end_of(c) != end]
+        ids = {id(c) for c in group}
+        rest = [c for c in everything if id(c) not in ids]
+        held = any(end_of(c) == end for c in rest)
+        for c in group:
+            c["length"] = full_length(*known(c), fps)
+            c["auto"] = False
+            c["markers"] = [m for m in c.get("markers") or [] if m < c["length"]]
+            c.update(_fade_fields(c, c["length"]))
+        pics = [c for c in group if not any(c is a for a in audio)]
+        delta = max(end_of(c) for c in pics or group) - end
+        if held or not delta:
+            continue
+        edges = {end}
+        for c in sorted(rest, key=lambda c: c["start"]):
+            if c["start"] in edges:
+                edges.add(end_of(c))
+                c["start"] += delta
+    for lane in pictures:
+        lane.sort(key=lambda c: (c["track"], c["start"]))
 
 
 def muted_rows(lanes: list[list[dict]], start_frame: int, count: int) -> torch.Tensor:
@@ -860,6 +918,12 @@ def _register_routes() -> None:
     # try/except as in Basic-Tools/nkd_spline_preview.py: aiohttp refuses duplicate
     # registrations, and the tests run with no server at all.
     try:
+        try:
+            from .nkd_projects import local_routes_enabled
+        except ImportError:                     # the tests import this file flat
+            from nkd_projects import local_routes_enabled
+        if not local_routes_enabled():
+            return
         from aiohttp import web
         from server import PromptServer
 
@@ -907,7 +971,6 @@ STRIP_HEIGHT = 160
 # Full-resolution frames are what costs here (240 frames of 1080p is 5.9 GiB as float),
 # so they are shrunk a block at a time and only the small ones are kept.
 STRIP_CHUNK = 32
-_strip_seq = 0
 
 
 def strip_frame(i: int, tiles: int, n: int) -> int:
@@ -929,7 +992,6 @@ def write_strip(slot: str, obj: torch.Tensor, node_id: Any,
     Laid out as a GRID rather than one long row: at one tile per frame a single row would
     run tens of thousands of pixels wide and hit the browser's image size limits.
     """
-    global _strip_seq
     from PIL import Image
 
     n = int(obj.shape[0])
@@ -959,11 +1021,10 @@ def write_strip(slot: str, obj: torch.Tensor, node_id: Any,
 
     out_dir = folder_paths.get_temp_directory()
     os.makedirs(out_dir, exist_ok=True)
-    _strip_seq += 1
     # A fresh NAME every run rather than overwriting one: the browser would keep serving
     # the old bytes from its own HTTP cache, the exact trap the reload button's `_nkd`
-    # counter exists for.
-    name = f"nkd_strip_{_file_part(node_id)}_{_file_part(slot)}_{_strip_seq}.png"
+    # counter exists for. Random, not counted: a count restarts with the server.
+    name = f"nkd_strip_{_file_part(node_id)}_{_file_part(slot)}_{uuid.uuid4().hex[:8]}.png"
     Image.fromarray(sheet).save(os.path.join(out_dir, name), compress_level=1)
     return {"filename": name, "subfolder": "", "type": "temp",
             "tiles": tiles, "cols": cols,
@@ -1000,7 +1061,6 @@ def write_audio_preview(slot: str, audio: Mapping, node_id: Any) -> Optional[dic
     never placed at all - however many times the node ran. Same trick as the contact
     sheets: write what arrived, push its name, let `/view` serve it.
     """
-    global _strip_seq
     import wave
 
     wf = audio["waveform"]
@@ -1009,8 +1069,7 @@ def write_audio_preview(slot: str, audio: Mapping, node_id: Any) -> Optional[dic
         return None
     pcm = (wf[0].float().clamp(-1.0, 1.0) * 32767.0).round().to(torch.int16)  # [C, N]
     channels = int(pcm.shape[0])
-    _strip_seq += 1
-    name = f"nkd_audio_{_file_part(node_id)}_{_file_part(slot)}_{_strip_seq}.wav"  # fresh: HTTP cache
+    name = f"nkd_audio_{_file_part(node_id)}_{_file_part(slot)}_{uuid.uuid4().hex[:8]}.wav"  # fresh: HTTP cache
     out_dir = folder_paths.get_temp_directory()
     os.makedirs(out_dir, exist_ok=True)
     with wave.open(os.path.join(out_dir, name), "wb") as f:
@@ -1042,20 +1101,42 @@ def audio_previews(audios: dict, node_id: Any) -> dict:
     return out
 
 
-def _push_meta(node_id: Any, data: dict) -> None:
-    """Send what was really rendered back to this node's editor.
+def video_lengths(sources: dict) -> dict:
+    """What each VIDEO slot measured, for an editor that could not read the file itself."""
+    out: dict[str, dict] = {}
+    for slot, (kind, obj) in sources.items():
+        if kind != "video":
+            continue
+        try:
+            rate, frames = source_meta(kind, obj, 0.0)
+            width, height = obj.get_dimensions()
+        except Exception:  # noqa: BLE001 - for the UI, never load-bearing
+            continue
+        if rate > 0 and frames > 0:
+            out[slot] = {"kind": "video", "fps": rate, "frame_count": frames,
+                         "duration": frames / rate, "width": int(width), "height": int(height)}
+    return out
 
-    Best-effort by design: no server (the tests), a client that went away, or a node with
-    no id must never take a render down with them.
+
+def meta_ui(data: dict, slots: dict) -> dict:
+    """What was really rendered, as this node's UI payload - so it also comes back on a
+    cache hit, which a one-off push does not.
+
+    The files go in a list of their own and each slot points at its one BY POSITION: the
+    names are only final once they reach the page.
     """
-    if not node_id:
-        return
-    try:
-        from server import PromptServer
-        PromptServer.instance.send_sync("nkd-timeline-meta",
-                                        {"node": str(node_id), **data})
-    except Exception:  # noqa: BLE001 - telemetry for the UI, never load-bearing
-        pass
+    files, described = [], {}
+    for slot, info in slots.items():
+        info = dict(info)
+        ref = {k: info.pop(k) for k in ("filename", "subfolder", "type") if k in info}
+        if ref:
+            info["file"] = len(files)
+            files.append(ref)
+        described[slot] = info
+    out = {"nkd_timeline": [{**data, "tensors": described}]}
+    if files:
+        out["nkd_files"] = files
+    return out
 
 
 def _read_playhead(cls: Any, node_id: Any) -> int:
@@ -1299,24 +1380,30 @@ class NKDTimeline(io.ComfyNode):
 
         fps = max(1e-6, float(fps))
 
+        def whole(src: str) -> tuple[int, float]:
+            if src in auds:
+                return audio_frames(auds[src], fps), fps
+            rate, frames = source_meta(*sources[src], fps)
+            return frames, rate
+
+        settle_clips([clips, maskclips], auclips, fps, lambda c: whole(c["src"]))
+
         # With no editor JSON yet (freshly dropped node) every connected picture source
         # gets its own track from frame 0, so the node does something sensible untouched.
         if not clips and sources:
             visual = [k for k in sorted(sources) if sources[k][0] != "mask"]
             clips = [{"src": k, "track": i, "start": 0, "trimIn": 0,
-                      "length": source_meta(*sources[k], fps)[1]}
+                      "length": full_length(*whole(k), fps)}
                      for i, k in enumerate(visual)]
         if not maskclips and not clips:
             maskclips = [{"src": k, "track": 0, "start": 0, "trimIn": 0,
-                          "length": source_meta(*sources[k], fps)[1]}
+                          "length": full_length(*whole(k), fps)}
                          for k in sorted(sources) if sources[k][0] == "mask"]
         # Audio too, so a graph driven purely from the API (no editor JSON) still mixes
         # whatever was wired in rather than coming out silent.
         if not auclips and auds:
             auclips = [{"src": k, "start": 0, "trimIn": 0, "gain": 1.0, "muted": False,
-                        "length": max(1, int(round(
-                            auds[k]["waveform"].shape[-1] / int(auds[k]["sample_rate"])
-                            * fps)))}
+                        "length": audio_frames(auds[k], fps)}
                        for k in sorted(auds)]
 
         span = timeline_span(clips, maskclips, auclips)
@@ -1538,16 +1625,18 @@ class NKDTimeline(io.ComfyNode):
         # output IS a widget, which a computed selector's is not.
         # `cls.hidden` is only populated by the runtime; calling execute() directly (the
         # tests, or any script driving the node) leaves it None.
-        _push_meta(node_id, {
+        report = meta_ui({
             "width": int(width), "height": int(height),
             "frame_count": int(count), "fps": float(fps),
             "start_frame": int(start_frame),
+        }, {
             # Y una hoja de contactos por fuente que llegó como TENSOR, que es la única
             # forma de que el editor pueda enseñar una máscara calculada: no hay fichero.
             # Y el sonido, por la misma razón: un AUDIO calculado no tiene fichero.
-            "tensors": {**tensor_strips(sources, node_id, fps),
-                        **audio_previews(auds, node_id)},
-        })
+            **tensor_strips(sources, node_id, fps),
+            **audio_previews(auds, node_id),
+            **video_lengths(sources),
+        }) if node_id else None
 
         # Blown up to full size only now, and as a VIEW (stride 0 across H and W): no copy,
         # no allocation. Every ordinary tensor op reads it fine; a consumer that writes into
@@ -1591,7 +1680,7 @@ class NKDTimeline(io.ComfyNode):
                              audio_mask, audio_ranges,
                              int(width), int(height), float(fps), int(count),
                              float(duration), int(current), current_image, markers,
-                             raw_out)
+                             raw_out, ui=report)
 
 
 def parse_frame_list(raw: str, total: int) -> list[int]:

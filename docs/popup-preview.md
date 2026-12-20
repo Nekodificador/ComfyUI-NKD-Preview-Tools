@@ -66,6 +66,7 @@ Restore and Align are inspired by the Erase and Align modes of Image Compare A/B
 ## Saving
 
 - **Save** files the image in the active project's folder and switches to **Saved** with the path. `filename_prefix` and `filename` on the node override the project's folder and name.
+- On a server without project folders, **Save** and `auto_save` download the images through your browser instead.
 - **Copy** puts the image on the clipboard.
 - The **⋯** menu has Share copy, Download and To Load.
 

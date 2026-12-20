@@ -1182,3 +1182,56 @@ test("clampClipsToSources mide cada clip contra SU material", () => {
   assert.equal(ok.audio[0].trimIn, 200);
   assert.equal(ok.audio[0].length, 64);
 });
+
+test("a guessed length is kept as a guess until something measures it", () => {
+  const raw = JSON.stringify({ v: 1, clips: [clip({ length: 24, auto: true, rate: 24 })],
+    masks: [], tracks: [], audio: [{ ...clip({ src: "a" }), gain: 1, auto: true }] });
+  const t = M.parseTimeline(M.serialiseTimeline(M.parseTimeline(raw)));
+  assert.equal(t.clips[0].auto, true);
+  assert.equal(t.clips[0].rate, 24);
+  assert.equal(t.audio[0].auto, true);
+  // Clips saved before this existed come back without the marks, so nothing touches them.
+  const old = M.parseTimeline(JSON.stringify({ clips: [clip({ length: 24 })] }));
+  assert.equal("auto" in old.clips[0] || "rate" in old.clips[0], false);
+  assert.equal(M.settleClips(old, 24, () => ({ frames: 100, rate: 24 })), false);
+  assert.equal(old.clips[0].length, 24);
+});
+
+test("every way of cutting a clip makes its length the user's", () => {
+  const fresh = () => clip({ length: 24, auto: true });
+  const cuts = {
+    trimStart: (c) => M.trimStart(c, 4, 24, 24),
+    trimEnd: (c) => M.trimEnd(c, 20, 0, 24, 24),
+    slip: (c) => M.slipClip(c, 2, 0, 24, 24),
+    blade: (c) => assert.equal("auto" in M.splitClip(c, 10, 24, 24), false),
+  };
+  for (const [name, cut] of Object.entries(cuts)) {
+    const c = fresh();
+    cut(c);
+    assert.equal("auto" in c, false, name);
+  }
+  const moved = fresh();
+  M.moveClip(moved, 50, 1);
+  assert.equal(moved.auto, true);          // only moved: how long it is stays open
+});
+
+test("settleClips - parity with settle_clips in Python", () => {
+  const t = M.emptyTimeline();
+  const c = (src, start, auto, o = {}) => clip({ src, start, length: 24, ...(auto ? { auto } : {}), ...o });
+  t.clips.push(c("a", 0, true), c("b", 24, true), c("c", 400, false));
+  t.audio.push(c("sa", 0, true), c("sb", 24, true));
+  const real = { a: 100, b: 50, c: 9, sa: 99, sb: 51 };
+  assert.equal(M.settleClips(t, 24, (x) => ({ frames: real[x.src], rate: 24 })), true);
+  assert.deepEqual(t.clips.map((x) => [x.start, x.length]), [[0, 100], [100, 50], [400, 24]]);
+  assert.deepEqual(t.audio.map((x) => [x.start, x.length]), [[0, 99], [100, 51]]);
+  assert.equal(M.allLanes(t).flat().some((x) => x.auto), false);
+
+  // 61 frames at 30 fps: the floor the clamp uses, so the tick does not shave it again.
+  const v = M.emptyTimeline();
+  v.clips.push(c("v", 0, true, { rate: 24 }), c("w", 60, false, { rate: 24, trimIn: 24 }));
+  M.settleClips(v, 24, () => ({ frames: 61, rate: 30 }));
+  assert.equal(v.clips[0].length, 48);
+  assert.equal(v.clips[1].trimIn, 30);     // one second, now in the file's own frames
+  assert.equal(v.clips[1].length, 24);
+  assert.equal("rate" in v.clips[1], false);
+});

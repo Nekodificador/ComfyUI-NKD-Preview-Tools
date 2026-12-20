@@ -836,6 +836,82 @@ def test_tensor_strips_describe_the_tensor_not_the_upstream_file():
     assert tensor_strips(sources, None, 24.0) == {}
 
 
+def _render(media, tl, **kw):
+    args = dict(import_mode="stack", fps=24.0, start_frame=0, frame_count=0, width=4,
+                height=4, fit="stretch", aspect_ratio="Custom", megapixels=1.0,
+                size_multiple=16, model="free", quantize_n=8, clip_audio=True)
+    return outs(NKDTimeline.execute(media=media, timeline=_dumps(tl) if tl else "",
+                                    **{**args, **kw}))
+
+
+def _video(frames, rate, audio=None):
+    from comfy_api.latest import InputImpl
+    return InputImpl.VideoFromComponents(Types.VideoComponents(
+        images=ramp(frames, 64), audio=audio, frame_rate=Fraction(rate)))
+
+
+def ramp(n, side=4):
+    """n frames, each a flat grey of its own."""
+    return (torch.arange(n, dtype=torch.float32) / 100).view(n, 1, 1, 1).expand(n, side, side, 3)
+
+
+def test_a_guessed_length_renders_the_whole_source():
+    """The editor puts a source it cannot measure on 24 frames. Rendering that guess cut
+    every source to one second, with no error."""
+    guess = {"src": "media_0", "track": 0, "start": 0, "trimIn": 0, "length": 24, "auto": True}
+    o = _render({"media_0": ramp(60)}, {"clips": [guess]})
+    assert o["frame_count"] == 60 and float(o["images"][59, 0, 0, 0]) > 0.5
+
+    # A video at another rate: 61 frames at 30 fps are 48 whole frames of a 24 fps timeline.
+    wave = {"waveform": torch.ones(1, 1, 30), "sample_rate": 10}
+    o = _render({"media_0": _video(61, 30)}, {"clips": [{**guess, "rate": 24}]})
+    assert o["frame_count"] == 48
+    assert abs(float(o["images"][47, 0, 0, 0]) - 0.59) < 0.006
+    # ...and the same with no editor at all, where its last frames used to repeat.
+    assert _render({"media_0": _video(61, 30)}, None)["frame_count"] == 48
+    o = _render({"media_0": wave}, {"audio": [{"src": "media_0", "start": 0, "trimIn": 0,
+                                               "length": 24, "auto": True}]})
+    assert o["frame_count"] == 72 and o["audio_ranges"] == ""
+
+
+def test_what_the_user_cut_is_left_alone():
+    """No mark, no change: that is every saved workflow, and every clip somebody trimmed."""
+    cut = {"src": "media_0", "track": 0, "start": 5, "trimIn": 3, "length": 24}
+    o = _render({"media_0": ramp(60)}, {"clips": [cut]})
+    assert o["frame_count"] == 29
+    assert abs(float(o["images"][5, 0, 0, 0]) - 0.03) < 1e-6
+    # A head cut made before the file's rate was known was counted at the timeline's:
+    # 24 of those are one second, which is 30 of a 30 fps file's own frames.
+    o = _render({"media_0": _video(61, 30)}, {"clips": [{**cut, "trimIn": 24, "rate": 24}]})
+    assert abs(float(o["images"][5, 0, 0, 0]) - 0.30) < 0.006
+
+
+def test_a_sequence_stays_a_sequence_when_a_guess_grows():
+    from nkd_timeline import settle_clips
+    c = lambda src, start, auto, **k: {"src": src, "track": 0, "start": start,  # noqa: E731
+                                       "trimIn": 0, "length": 24, "auto": auto, **k}
+    a, b, parked = c("a", 0, True), c("b", 24, True), c("c", 400, False)
+    sa, sb = c("sa", 0, True), c("sb", 24, True)
+    real = {"a": 100, "b": 50, "c": 9, "sa": 99, "sb": 51}
+    settle_clips([[a, b, parked], []], [sa, sb], 24.0, lambda x: (real[x["src"]], 24.0))
+    assert [(x["start"], x["length"]) for x in (a, b, parked)] == [(0, 100), (100, 50), (400, 24)]
+    # The sound of the second take still starts with its picture, not a frame early.
+    assert [(x["start"], x["length"]) for x in (sa, sb)] == [(0, 99), (100, 51)]
+
+
+def test_the_report_lists_its_files_flat_and_points_at_them_by_position():
+    """A file named inside another object never reaches a page served from elsewhere."""
+    from nkd_timeline import meta_ui, tensor_strips, video_lengths
+    strips = tensor_strips({"media_0": ("mask", torch.rand(3, 8, 8))}, "1", 24.0)
+    again = tensor_strips({"media_0": ("mask", torch.rand(3, 8, 8))}, "1", 24.0)
+    assert strips["media_0"]["filename"] != again["media_0"]["filename"]
+    ui = meta_ui({"width": 8}, {**video_lengths({"media_1": ("video", _video(61, 30))}), **strips})
+    assert set(ui["nkd_files"][0]) == {"filename", "subfolder", "type"}
+    slots = ui["nkd_timeline"][0]["tensors"]
+    assert slots["media_0"]["file"] == 0 and "filename" not in slots["media_0"]
+    assert slots["media_1"]["frame_count"] == 61 and slots["media_1"]["fps"] == 30.0
+
+
 def test_audio_previews_hand_the_editor_a_computed_sound():
     """An AUDIO from another node (a Timeline's own output) has no file, so the editor
     never placed it. The WAV it gets instead must decode back to the same sound."""

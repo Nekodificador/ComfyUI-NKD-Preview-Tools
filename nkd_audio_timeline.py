@@ -25,13 +25,13 @@ from comfy_api.latest import io
 # real, and the tests are the only place the mixing arithmetic gets exercised at all.
 try:
     from .nkd_timeline import (
-        _push_meta, audio_env, audio_previews, classify, mix_audio, muted_rows,
-        parse_timeline, rows_to_ranges, timeline_span,
+        audio_env, audio_frames, audio_previews, classify, meta_ui, mix_audio,
+        muted_rows, parse_timeline, rows_to_ranges, settle_clips, timeline_span,
     )
 except ImportError:                                             # pragma: no cover
     from nkd_timeline import (                                  # type: ignore[no-redef]
-        _push_meta, audio_env, audio_previews, classify, mix_audio, muted_rows,
-        parse_timeline, rows_to_ranges, timeline_span,
+        audio_env, audio_frames, audio_previews, classify, meta_ui, mix_audio,
+        muted_rows, parse_timeline, rows_to_ranges, settle_clips, timeline_span,
     )
 
 
@@ -270,10 +270,11 @@ class NKDAudioTimeline(io.ComfyNode):
             tl["audio"] = [
                 {"src": k, "track": 0, "start": 0, "trimIn": 0, "gain": 1.0,
                  "muted": False, "fadeIn": 0, "fadeOut": 0,
-                 "length": max(1, int(round(
-                     sources[k]["waveform"].shape[-1] / int(sources[k]["sample_rate"])
-                     * fps)))}
+                 "length": audio_frames(sources[k], fps)}
                 for k in sorted(sources)]
+        # Here, not in `render_audio`: the silence report below reads the same clips.
+        settle_clips([], tl["audio"], fps, lambda c: (
+            (audio_frames(sources[c["src"]], fps), fps) if c["src"] in sources else None))
 
         audio, count = render_audio(tl, sources, fps, max(0, int(start_frame)),
                                     max(0, int(frame_count)))
@@ -291,8 +292,9 @@ class NKDAudioTimeline(io.ComfyNode):
         rows = torch.maximum(muted_rows([tl["audio"]], sf, count), 1.0 - heard)
         # The editor cannot measure a computed AUDIO (no file), so hand it what arrived.
         node_id = getattr(getattr(cls, "hidden", None), "unique_id", None)
-        _push_meta(node_id, {"tensors": audio_previews(sources, node_id)})
-        return io.NodeOutput(audio, rows_to_ranges(rows, fps), count / fps, count, fps)
+        report = meta_ui({}, audio_previews(sources, node_id)) if node_id else None
+        return io.NodeOutput(audio, rows_to_ranges(rows, fps), count / fps, count, fps,
+                             ui=report)
 
 
 def demo() -> None:

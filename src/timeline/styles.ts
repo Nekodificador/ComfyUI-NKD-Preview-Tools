@@ -202,6 +202,8 @@ const CSS = `
 
 /* Project chip + its picker. Reuses .nkd-tl-btn and .nkd-tl-menu so a chip in the video
    viewer, in the popup node and in a menu all read as the same control. */
+/* Controls that need this pack's own server routes, on a server that has none. */
+.nkd-no-routes .nkd-local { display: none !important; }
 .nkd-proj-chip { gap: 5px; max-width: 190px; font: 11px system-ui, sans-serif; }
 .nkd-proj-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nkd-proj-head {

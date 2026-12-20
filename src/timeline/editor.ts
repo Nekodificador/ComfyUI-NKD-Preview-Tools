@@ -20,7 +20,7 @@ import {
   moveClipToLane, MAX_GAIN,
   type CutEdge,
   adaptCanvas, canvasFor, clampClipsToSources, clipExtent, cutStops, expandClipsToSources,
-  nativeFpsFor, newId, rollEdit, slotInUse, splitClip,
+  nativeFpsFor, newId, rollEdit, settleClips, slotInUse, splitClip,
   trimToPlayhead,
   placementFor, quantizeStops, setTrackBlend, slipClip, snap, snapCandidates,
   GAIN_DB_STEP, MAX_ZOOM, snapFrameToGrid, sortClips, sourceFrame, timelineSpan, trackBlend, trimEnd,
@@ -82,6 +82,9 @@ export interface TimelineHost {
   resyncSlots?(): void;
   /** Source length in SOURCE frames, or null while unknown. */
   srcFramesFor(src: string): number | null;
+  /** The source's real length and rate, or null while all we have is a guess. `whole`:
+   *  only when a clip may be stretched to it, not just held inside it. */
+  measuredFor(src: string, whole?: boolean): { frames: number; rate: number } | null;
   /** Length of a source's DECODED SOUND in timeline frames, or null until it lands. What
    *  bounds a clip on the audio lane - a video's frame count does not. */
   audioFramesFor(src: string): number | null;
@@ -337,7 +340,7 @@ export class TimelineEditor {
       getEndFrame: () => this.host.getStartFrame() + this.effCount(),
       seek: (f) => this.seek(f, true),
       audioRefFor: (src) => host.sourceFor(src)?.ref ?? null,
-      srcFpsFor: (src) => host.sourceFor(src)?.info?.fps ?? host.getFps(),
+      srcFpsFor: (c) => host.sourceFor(c.src)?.info?.fps || c.rate || host.getFps(),
     });
     this.transport.onChange = () => {
       if (this.transport.rate !== 1) this.pool.pauseAll();
@@ -980,8 +983,7 @@ export class TimelineEditor {
       case "roll": {
         const h = d.hit;
         if (rollEdit(h.left, h.right, toGrid(this.frameOf(d.startX + (x - d.startX) * gain)), this.host.getFps(),
-                     (c) => this.host.srcFramesFor(c.src),
-                     (c) => this.host.sourceFor(c.src)?.info?.fps || this.host.getFps())) {
+                     (c) => this.framesOf(c), (c) => this.rateOf(c))) {
           this.host.commit();
         }
         break;
@@ -1076,7 +1078,6 @@ export class TimelineEditor {
       }
       case "edge": {
         const c = d.hit.clip;
-        const info = this.infoFor(c);
         const fps = this.host.getFps();
         const srcFps = this.rateOf(c);
         let frame = toGrid(d.hit.side === "start"
@@ -1092,7 +1093,7 @@ export class TimelineEditor {
         c.length = d.origin.length;
         c.trimIn = d.origin.trimIn;
         if (d.hit.side === "start") trimStart(c, frame, srcFps, fps);
-        else trimEnd(c, frame, info?.frame_count ?? 0, srcFps, fps);
+        else trimEnd(c, frame, this.framesOf(c) ?? 0, srcFps, fps);
         if (c.length < MIN_LEN) c.length = MIN_LEN;
         break;
       }
@@ -1700,9 +1701,13 @@ export class TimelineEditor {
 
   retightenToSources(): boolean {
     const fps = this.host.getFps();
+    // Not under the pointer: a drag keeps measuring from where it started.
+    if (!this.drag && settleClips(this.tl, fps, (c) => this.measured(c, true))) this.host.commit();
     const before = JSON.stringify(this.tl);
+    // Measured sources only: a browser's duration is close, and close would shave a frame
+    // off a clip somebody trimmed by hand.
     const changed = clampClipsToSources(this.tl, fps,
-      (c) => this.framesOf(c), (c) => this.rateOf(c));
+      (c) => this.measured(c)?.frames ?? null, (c) => this.rateOf(c));
     if (!changed || JSON.stringify(this.tl) === before) return false;
     this.pushUndo();
     this.host.commit();
@@ -1762,15 +1767,23 @@ export class TimelineEditor {
    */
   private rateOf(c: Clip): number {
     if (this.isAudioClip(c)) return this.host.getFps();
-    return this.host.sourceFor(c.src)?.info?.fps ?? this.host.getFps();
+    return this.host.sourceFor(c.src)?.info?.fps || c.rate || this.host.getFps();
   }
 
   /** How much material a clip has behind it, in the cadence `rateOf` reports. An audio
    *  clip is bounded by the DECODED SOUND, not by the video's frame count. */
   private framesOf(c: Clip): number | null {
-    return this.isAudioClip(c)
-      ? this.host.audioFramesFor(c.src)
-      : this.host.srcFramesFor(c.src);
+    if (this.isAudioClip(c)) return this.host.audioFramesFor(c.src);
+    const known = this.host.srcFramesFor(c.src);
+    const info = this.host.sourceFor(c.src)?.info;
+    return known ?? (info ? Math.round(info.duration * this.rateOf(c)) : null);
+  }
+
+  /** The same, but only when it was really measured rather than guessed at. */
+  private measured(c: Clip, whole = false): { frames: number; rate: number } | null {
+    if (!this.isAudioClip(c)) return this.host.measuredFor(c.src, whole);
+    const frames = this.host.audioFramesFor(c.src);
+    return frames ? { frames, rate: this.host.getFps() } : null;
   }
 
   private toggleMaskOverlay(): void {
@@ -1915,7 +1928,8 @@ export class TimelineEditor {
 
   /** Place a freshly connected slot, following the node's import mode. */
   addClipForSlot(src: string, frames: number, lane: Lane = "video",
-                 sync?: { start: number; trimIn: number; length: number }): void {
+                 sync?: { start: number; trimIn: number; length: number; auto?: boolean },
+                 guess?: { rate?: number }): void {
     // Across ALL lanes, not just this one: a clip moved to the mask lane must not be
     // re-added to the picture lane the next time the slots are synced.
     if (slotInUse(this.tl, src)) return;
@@ -1936,6 +1950,9 @@ export class TimelineEditor {
       start: at.start,
       trimIn: sync ? sync.trimIn : 0,
       length: Math.max(1, Math.round(sync ? sync.length : frames)),
+      // A guess is marked as one, so the real length can replace it later.
+      ...((sync ? sync.auto : guess) ? { auto: true } : {}),
+      ...(guess?.rate && lane !== "audio" ? { rate: guess.rate } : {}),
       ...(lane === "audio" ? { gain: 1 } : {}),
     } as Clip);
     sortClips(this.tl);
@@ -1957,10 +1974,6 @@ export class TimelineEditor {
       }
     }
     return changed;
-  }
-
-  private infoFor(c: Clip): MediaInfo | null {
-    return this.host.sourceFor(c.src)?.info ?? null;
   }
 
   /** Width the button row needs on one line. The status text is left out: it shrinks with
@@ -2305,7 +2318,7 @@ export class TimelineEditor {
         this.drawWaveform(ctx, c, src.ref, x, body, w, bodyH, this.host.getFps());
       } else if (soundOnly) {
         this.drawWaveform(ctx, c, src.ref, x, body, w, bodyH,
-          src.info?.fps || this.host.getFps());
+          this.rateOf(c));
       } else if (src.info) {
         this.drawFilmstrip(ctx, c, src.ref, src.info, x, body, w, bodyH);
         // The soundtrack band, under the filmstrip like any NLE. A scrim behind it,
@@ -2322,7 +2335,7 @@ export class TimelineEditor {
           ctx.fillRect(x, wy, w, wh);
           // A video clip's trimIn counts SOURCE frames — same rate rule as `soundOnly`.
           this.drawWaveform(ctx, c, src.ref, x, wy, w, wh,
-            src.info.fps || this.host.getFps());
+            this.rateOf(c));
         }
       }
     }
@@ -2348,7 +2361,11 @@ export class TimelineEditor {
     const info = src?.info;
     const fps = this.host.getFps();
     ctx.textBaseline = "alphabetic";
-    if (info && Math.abs(info.fps - fps) > 0.01 && w > 66) {
+    if (c.auto && w > 66) {
+      ctx.fillStyle = C.hover;
+      ctx.font = "9px system-ui, sans-serif";
+      ctx.fillText(this.ellipsise(ctx, "full length after the first run", w - 10), x + 5, y + h - 5);
+    } else if (info?.fps && Math.abs(info.fps - fps) > 0.01 && w > 66) {
       ctx.fillStyle = C.hover;
       ctx.font = "9px system-ui, sans-serif";
       ctx.fillText(`${info.fps.toFixed(2)} → ${fps.toFixed(2)} fps`, x + 5, y + h - 5);
@@ -2426,7 +2443,7 @@ export class TimelineEditor {
     if (!probe) return;
     const tileW = Math.max(8, (probe.width / probe.height) * h);
     const fps = this.host.getFps();
-    const srcFps = info.fps || fps;
+    const srcFps = this.rateOf(c);
     ctx.globalAlpha = 0.95;
     for (let tx = x; tx < x + w; tx += tileW) {
       // Which timeline frame this tile sits on, then which source second that is.
@@ -2775,7 +2792,7 @@ export class TimelineEditor {
     for (const clip of stack) {
       const src = this.host.sourceFor(clip.src);
       if (!src) continue;
-      const srcFps = src.info?.fps ?? this.host.getFps();
+      const srcFps = this.rateOf(clip);
       const sf = sourceFrame(clip, this.playhead, srcFps, this.host.getFps());
       const at = sf / (srcFps || 1);
       // Forward at 1x: let it play. Anything else (scrub, shuttle, reverse) seeks.
@@ -2952,7 +2969,7 @@ export class TimelineEditor {
     if (!top) return;
     const src = this.host.sourceFor(top.src);
     if (!src) return;
-    const srcFps = src.info?.fps ?? this.host.getFps();
+    const srcFps = this.rateOf(top);
     const at = sourceFrame(top, this.playhead, srcFps, this.host.getFps()) / (srcFps || 1);
     // Same playing flag as the picture layers. Passing `false` here made the overlay
     // scrub-seek every frame DURING playback — and when the mask clip points at the same

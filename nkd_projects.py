@@ -47,6 +47,15 @@ _BAD = re.compile(r'[<>:*|"?\x00-\x1f\x7f]')
 _cache: tuple[float, dict] | None = None
 
 
+def local_routes_enabled() -> bool:
+    """Whether this pack may add its own server routes. Off where the server is shared; the
+    pages then do without them, and find out by asking, not from this."""
+    truthy = ("1", "true", "yes", "on")
+    if os.environ.get("COMFY_CLOUD", "").strip().lower() in truthy:
+        return False
+    return os.environ.get("NKD_LOCAL_ROUTES", "1").strip().lower() in truthy
+
+
 def config_path() -> str:
     return os.path.join(folder_paths.get_user_directory(), CONFIG_NAME)
 
@@ -118,15 +127,15 @@ def _as_version(value) -> int | None:
 
 
 def load() -> dict:
-    """The config, cached by mtime. Creates the file on first use."""
+    """The config, cached by mtime; the defaults when there is no file. Reading never
+    creates it: a render must not leave one behind for whoever uses the server next. The
+    page does, by opening (`ensure`)."""
     global _cache
     path = config_path()
     try:
         mtime = os.path.getmtime(path)
     except OSError:
-        cfg = _normalise({})
-        save(cfg)
-        return cfg
+        return _normalise({})
     if _cache is not None and _cache[0] == mtime:
         return _cache[1]
     try:
@@ -139,6 +148,11 @@ def load() -> dict:
         return _normalise({})
     _cache = (mtime, cfg)
     return cfg
+
+
+def ensure() -> dict:
+    """The config, writing the file the first time so it is there to edit by hand."""
+    return load() if os.path.isfile(config_path()) else save({})
 
 
 def save(cfg: dict) -> dict:
@@ -265,7 +279,8 @@ def claim_version(pass_index: int, floor: int = 1, persist: bool = True) -> int:
       ponytail: later savers do not re-check their folders; raising the shared number
       after another saver already wrote would split the version again.
     - `persist`: whether the asker writes to output/. A temp-only run peeks at the number
-      it would get but does not spend it, so test previews do not eat versions.
+      it would get but does not spend it, so test previews do not eat versions. Nor is it
+      spent with no project file: there is no counter to keep, the folder is the record.
     """
     runs = _runs()
     prompt = _current_prompt()
@@ -281,7 +296,7 @@ def claim_version(pass_index: int, floor: int = 1, persist: bool = True) -> int:
             v = s["pin"] or max(s["last"] + 1, floor)
             claimed = [v, False]
             runs["map"][key] = claimed
-        if persist and not claimed[1]:
+        if persist and not claimed[1] and os.path.isfile(config_path()):
             cfg = dict(load())
             name = cfg["active"]["project"]
             versions = dict(cfg["versions"])

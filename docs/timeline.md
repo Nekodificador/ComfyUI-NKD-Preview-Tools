@@ -9,6 +9,7 @@
 - **Gaps are regions to generate**: the `coverage` mask is white wherever the timeline is empty, so it goes straight into a temporal inpainting workflow with nothing to invert first.
 - **Frame quantising**: snap the range to what the model needs (`4n+1`, `8n+1` or a multiple of N), with the valid stops drawn on the ruler.
 - **Mismatched frame rates are flagged** on the clip instead of being resampled silently.
+- **Nothing is cut short by guesswork**: a source whose length is not known yet, such as another node's frames, lands on a short clip marked *full length after the first run*. It renders whole, and the clips after it move along. Trim it and the length is yours.
 - **Every clip carries its own sound**: a volume line you drag, and fade handles at either end to ease in and out of a hard cut — no separate audio lane needed.
 - **Several timelines in one workflow** each keep their own cuts, playback and preview, so a reference cut and the shot it came from can live side by side.
 

@@ -11,6 +11,8 @@ have something to compare against.
 - It takes an IMAGE, a MASK or a VIDEO on the same input.
 - Image, mask and video are separate slots, so wire several Reference nodes to have one
   of each. Within a slot, the last node to execute wins.
+- The reference is remembered by your browser and shared by its tabs, until ComfyUI
+  restarts and clears its temporary files.
 
 <br clear="left">
 

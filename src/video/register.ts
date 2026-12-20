@@ -196,9 +196,14 @@ export function registerVideoViewer(): void {
         // video instead of an empty box.
         const adopt = (message: any) => {
           const ref = message?.nkd_video?.[0];
-          const info = message?.nkd_meta?.[0] as VideoInfo | undefined;
-          if (!ref || !info) return;
-          viewer.setSource(ref, info);
+          const meta = message?.nkd_meta?.[0];
+          if (!ref || !meta) return;
+          // The files travel in lists of their own (`NKDVideoUI` in nkd_video.py).
+          const one = (k: string) => message[`nkd_${k}`]?.[0] ?? null;
+          viewer.setSource(ref, {
+            ...meta, poster: one("poster"), player: one("player"), labeled: one("labeled"),
+            reference: one("reference"), compare: [one("compare_c"), one("compare_d")],
+          } as VideoInfo);
         };
         const origExecuted = node.onExecuted;
         node.onExecuted = function (this: any, message: any) {

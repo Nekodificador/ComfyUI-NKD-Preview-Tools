@@ -347,7 +347,17 @@ class NKDVideoUI(_UIOutput):
         self.meta = meta
 
     def as_dict(self):
-        return {"nkd_video": [self.result], "nkd_meta": [self.meta]}
+        # Every file in a list of its own at the top level: named inside `nkd_meta` it may
+        # never reach a page that is not served by this machine. Put back together by
+        # `adopt` in src/video/register.ts.
+        meta = dict(self.meta)
+        c, d = meta.pop("compare")
+        files = {"nkd_reference": [meta.pop("reference")], "nkd_compare_c": [c],
+                 "nkd_compare_d": [d], "nkd_player": [meta.pop("player")],
+                 "nkd_poster": [meta.pop("poster")], "nkd_labeled": [meta.pop("labeled")],
+                 "nkd_frames": meta.pop("frames")}
+        return {"nkd_video": [self.result], "nkd_meta": [meta],
+                **{k: v for k, v in files.items() if v and v[0]}}
 
 
 # ── Encoding ──────────────────────────────────────────────────────────────────
@@ -673,8 +683,8 @@ LABEL_VALUE_MAX = 58
 # executor runs this node once per item, SEQUENTIALLY AND IN ORDER (`execution.py:316`,
 # `for i in range(max_len_input)`), so counting our own executions within a prompt IS the
 # list index. The count lives on `PromptServer.instance` — the hot-reload rule: two module
-# copies must share one dict — and resets when a new prompt is submitted, so an
-# interrupted run can never bleed a stale index into the next one.
+# copies must share one dict — next to the run it belongs to, so neither an interrupted run
+# nor one queued meanwhile can bleed a stale index into another.
 
 _LOCAL_COUNTS: dict[str, int] = {}    # tests / no server
 
@@ -685,29 +695,29 @@ def _pass_counts() -> dict:
         srv = PromptServer.instance
         if srv is None:
             return _LOCAL_COUNTS
-        d = getattr(srv, "_nkd_pass_counts", None)
-        if d is None:
-            d = {}
-            srv._nkd_pass_counts = d
-        return d
+        run = getattr(srv, "last_prompt_id", None)
+        held = getattr(srv, "_nkd_run_passes", None)
+        if held is None or held[0] != run:
+            held = (run, {})
+            srv._nkd_run_passes = held
+        return held[1]
     except Exception:
         return _LOCAL_COUNTS
 
 
-def _reset_pass_counts(json_data):
-    _pass_counts().clear()
-    return json_data
-
-
-try:
-    from server import PromptServer as _PS
-    # The marker guards hot reload: the OLD module's handler stays registered, but it
-    # clears the same instance-anchored dict, so one registration is enough forever.
-    if _PS.instance is not None and not getattr(_PS.instance, "_nkd_pass_reset", False):
-        _PS.instance.add_on_prompt_handler(_reset_pass_counts)
-        _PS.instance._nkd_pass_reset = True
-except Exception:   # tests import this flat, with no server
-    pass
+# Nodes `_source_list` may run to read a value: each only turns its own widgets into a
+# number, a text or a list of them. A list and not a rule, because "literals in, text out"
+# is also what a file reader, a paid text model and a trainer look like.
+VALUE_GENERATORS = {
+    "NumberOutputList", "StringOutputList", "JSONOutputList",
+    "Basic data handling: DataListRange",
+    "CreateCFGScheduleFloatList", "CreateScheduleFloatList",
+    "ResolutionSelector", "NKDResolutionSelector", "NKDStringSplit",
+    "NKDBridgeNumber", "NKDBridgeText", "NKDBridgeSeed", "StringConstantMultiline",
+}
+# ...and the plain value nodes, whose one widget IS the value: nothing to run.
+_PLAIN_VALUE_RE = re.compile(r"primitive|constant|literal|text ?box|multiline", re.IGNORECASE)
+_NO_VALUE = object()
 
 
 def _source_list(prompt, node_id, slot):
@@ -716,8 +726,10 @@ def _source_list(prompt, node_id, slot):
     This is what lets a swept value be labelled WITHOUT a cable: the per-pass number
     never exists in the prompt, but the node that generates the sweep is right there
     with all its literals, so run it and read the list. Only a node this simple
-    qualifies — every input literal, every output a primitive — and None on anything
-    else (or any error): a wrong label is worse than a `(linked)` one.
+    qualifies — every input literal, every output a primitive, and its class on the
+    short list above. None when the node is not of that shape (or on any error), and
+    `_NO_VALUE` when it is but nothing vouches for it: a wrong label is worse than a
+    `(linked)` one.
     """
     node = prompt.get(str(node_id))
     if not isinstance(node, dict):
@@ -741,6 +753,12 @@ def _source_list(prompt, node_id, slot):
             return None
     if not returns or int(slot) >= len(returns) or any(t not in prim for t in returns):
         return None
+    kind = str(node.get("class_type"))
+    if kind not in VALUE_GENERATORS:
+        (key, value), *more = [(k, v) for k, v in inputs.items()
+                               if k != "control_after_generate"] or [("", None)]
+        plain = key in ("value", "seed") or _PLAIN_VALUE_RE.search(kind)
+        return value if plain and not more else _NO_VALUE
     try:
         if isinstance(cls.__dict__.get("execute"), classmethod):   # V3
             out = cls.execute(**inputs).result
@@ -813,9 +831,9 @@ def label_lines(labels: str, prompt, pass_index: int = 0) -> list[str]:
                 # linked rather than burn a neighbouring item's value.
                 value = (lst[pass_index] if pass_index < len(lst)
                          else f"(linked → {src.get('class_type', '?')})")
-            elif lst is not None:
+            elif lst is not None and lst is not _NO_VALUE:
                 value = lst                       # a scalar output (a `count`)
-            elif len(literals) == 1:
+            elif lst is None and len(literals) == 1:
                 value = literals[0]
             else:
                 # Naming the source is the most that can be said here.
@@ -1685,6 +1703,13 @@ class NKDVideoViewer(io.ComfyNode):
             "subfolder": subfolder,
             "type": "output" if save_output else "temp",
         }
+        frames = []
+        if seq_dir:
+            # The folder is the render, but only its files can be opened or downloaded:
+            # name them all, and stand the first one in for it.
+            frames = [{**result, "filename": f, "subfolder": os.path.join(subfolder, stem)}
+                      for f in sorted(os.listdir(seq_dir)) if f.endswith(".png")][:len(saved)]
+            result = frames[0] if frames else result
         info = {
             "fps": fps,
             "frame_count": len(images),
@@ -1697,7 +1722,6 @@ class NKDVideoViewer(io.ComfyNode):
             "poster": poster_ref,
             "format": key,
             "size": _tree_size(path),
-            "path": path,
             "version": used_version,
             # None when nothing is wired, and the viewer falls back to the global slot.
             "reference": cls._reference_view(reference, node_key, fps),
@@ -1716,6 +1740,7 @@ class NKDVideoViewer(io.ComfyNode):
             "transparent": bool(transparent and player_ref),
             # Frames written to disk: fewer than `frame_count` while a trim is set.
             "saved_frames": len(saved),
+            "frames": frames,
         }
         # VIDEO keeps colour and alpha apart (the core encoders choke on 4 channels).
         out = InputImpl.VideoFromComponents(

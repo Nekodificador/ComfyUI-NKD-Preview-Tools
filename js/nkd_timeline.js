@@ -1,6 +1,6 @@
 var __defProp = Object.defineProperty;
-var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
-var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+var __defNormalProp = (obj, key2, value) => key2 in obj ? __defProp(obj, key2, { enumerable: true, configurable: true, writable: true, value }) : obj[key2] = value;
+var __publicField = (obj, key2, value) => __defNormalProp(obj, typeof key2 !== "symbol" ? key2 + "" : key2, value);
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 const int = (v, d = 0) => {
@@ -331,6 +331,8 @@ function parseClipList(raw) {
       start: Math.max(0, int(c.start)),
       trimIn: Math.max(0, int(c.trimIn)),
       length,
+      ...c.auto === true ? { auto: true } : {},
+      ...num$1(c.rate) > 0 ? { rate: num$1(c.rate) } : {},
       ...c.muted ? { muted: true } : {},
       ...c.audioOnly ? { audioOnly: true } : {},
       ...fadeFields(c, length),
@@ -375,6 +377,7 @@ function parseTimeline(raw) {
         start: Math.max(0, int(a.start)),
         trimIn: Math.max(0, int(a.trimIn)),
         length,
+        ...a.auto === true ? { auto: true } : {},
         gain: num$1(a.gain, 1),
         ...a.muted ? { muted: true } : {},
         ...fadeFields(a, length)
@@ -399,6 +402,8 @@ function serialiseTimeline(t) {
       start: c.start,
       trimIn: c.trimIn,
       length: c.length,
+      ...c.auto ? { auto: true } : {},
+      ...c.rate ? { rate: c.rate } : {},
       ...c.muted ? { muted: true } : {},
       // omitted when false: keeps the JSON small
       ...c.audioOnly ? { audioOnly: true } : {},
@@ -421,6 +426,7 @@ function serialiseTimeline(t) {
       trimIn: a.trimIn,
       length: a.length,
       gain: a.gain,
+      ...a.auto ? { auto: true } : {},
       ...a.track ? { track: a.track } : {},
       ...a.muted ? { muted: true } : {},
       ...a.fadeIn ? { fadeIn: a.fadeIn } : {},
@@ -522,6 +528,7 @@ function moveClip(clip, start, track) {
   clip.track = Math.max(0, Math.round(track));
 }
 function trimStart(clip, newStart, srcFps, fps) {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const end = clip.start + clip.length;
   const minStart = clip.start - Math.floor(clip.trimIn / (ratio || 1));
@@ -534,6 +541,7 @@ function trimStart(clip, newStart, srcFps, fps) {
   shiftMarkers(clip, delta);
 }
 function trimEnd(clip, newEnd, srcFrames, srcFps, fps) {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const maxLen = srcFrames > 0 ? Math.max(1, Math.floor((srcFrames - clip.trimIn) / (ratio || 1))) : Number.MAX_SAFE_INTEGER;
   clip.length = Math.max(1, Math.min(Math.round(newEnd) - clip.start, maxLen));
@@ -558,6 +566,7 @@ function rollEdit(left, right, frame, fps, srcFramesFor, rateFor) {
 function splitClip(clip, frame, srcFps, fps) {
   const at = Math.round(frame);
   if (!(at > clip.start && at < clip.start + clip.length)) return null;
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const leftLen = at - clip.start;
   const right = {
@@ -579,6 +588,7 @@ function splitClip(clip, frame, srcFps, fps) {
   return right;
 }
 function slipClip(clip, deltaFrames, srcFrames, srcFps, fps) {
+  delete clip.auto;
   const ratio = fps > 0 ? srcFps / fps : 1;
   const used = Math.ceil(clip.length * ratio);
   const maxTrim = srcFrames > 0 ? Math.max(0, srcFrames - used) : Number.MAX_SAFE_INTEGER;
@@ -641,6 +651,7 @@ function clampClipsToSources(t, fps, srcFramesFor, rateFor) {
   let changed = false;
   for (const lane2 of allLanes(t)) {
     for (const c of lane2) {
+      if (c.auto) continue;
       const srcFrames = srcFramesFor(c);
       if (srcFrames === null || srcFrames <= 0) continue;
       const ratio = (rateFor(c) || fps) / (fps || 1);
@@ -659,6 +670,43 @@ function clampClipsToSources(t, fps, srcFramesFor, rateFor) {
   }
   return changed;
 }
+function settleClips(t, fps, known) {
+  let changed = false;
+  const all = allLanes(t).flat();
+  for (const c of all) {
+    const k = c.rate ? known(c) : null;
+    if (!k || !(k.rate > 0)) continue;
+    c.trimIn = Math.floor(c.trimIn * (k.rate / c.rate) + 0.5);
+    delete c.rate;
+    changed = true;
+  }
+  const todo = all.filter((c) => c.auto && known(c));
+  while (todo.length) {
+    const end = Math.min(...todo.map((c) => c.start + c.length));
+    const group = todo.filter((c) => c.start + c.length === end);
+    for (const c of group) {
+      const k = known(c);
+      c.length = Math.max(1, Math.floor(k.frames / ((k.rate || fps) / fps)));
+      delete c.auto;
+      clampFades(c);
+      pruneMarkers(c);
+      todo.splice(todo.indexOf(c), 1);
+    }
+    changed = true;
+    const pics = group.filter((c) => !t.audio.includes(c));
+    const held = all.some((c) => !group.includes(c) && c.start + c.length === end);
+    const delta = Math.max(...(pics.length ? pics : group).map((c) => c.start + c.length)) - end;
+    if (held || !delta) continue;
+    const edges = /* @__PURE__ */ new Set([end]);
+    for (const c of all.filter((x) => !group.includes(x)).sort((a, b) => a.start - b.start)) {
+      if (!edges.has(c.start)) continue;
+      edges.add(c.start + c.length);
+      c.start += delta;
+    }
+  }
+  if (changed) sortClips(t);
+  return changed;
+}
 function expandClipsToSources(t, fps, srcFramesFor, rateFor, ids) {
   let changed = false;
   for (const lane2 of allLanes(t)) {
@@ -669,6 +717,7 @@ function expandClipsToSources(t, fps, srcFramesFor, rateFor, ids) {
       const ratio = (rateFor(c) || fps) / (fps || 1);
       const full = Math.max(1, Math.floor(srcFrames / (ratio || 1)));
       if (c.trimIn === 0 && c.length === full) continue;
+      delete c.auto;
       if (c.trimIn !== 0) c.markers = [];
       c.trimIn = 0;
       c.length = full;
@@ -854,12 +903,12 @@ function bustCaches() {
   peakCache.clear();
 }
 function forgetFile(ref) {
-  const key = refKey(ref);
-  stripRefs.delete(key);
-  infoCache.delete(key);
-  thumbCache.delete(key);
-  audioCache.delete(key);
-  peakCache.delete(key);
+  const key2 = refKey(ref);
+  stripRefs.delete(key2);
+  infoCache.delete(key2);
+  thumbCache.delete(key2);
+  audioCache.delete(key2);
+  peakCache.delete(key2);
 }
 const FILE_WIDGETS = ["file", "video", "audio", "image", "filename", "path"];
 const looksLikeFile = (v) => typeof v === "string" && v.length > 0 && v !== "none" && /\.[a-z0-9]{2,5}$/i.test(v);
@@ -921,22 +970,46 @@ function slotKind(node, slotName) {
 const infoCache = /* @__PURE__ */ new Map();
 const infoPending = /* @__PURE__ */ new Map();
 function probe(ref) {
-  const key = refKey(ref);
-  const hit = infoCache.get(key);
+  const key2 = refKey(ref);
+  const hit = infoCache.get(key2);
   if (hit) return Promise.resolve(hit);
-  const flight = infoPending.get(key);
+  const flight = infoPending.get(key2);
   if (flight) return flight;
   const q = new URLSearchParams({
     filename: ref.filename,
     type: ref.type || "input",
     subfolder: ref.subfolder || ""
   });
-  const p = api.fetchApi(`/nkd/timeline/probe?${q}`).then((r) => r.ok ? r.json() : null).then((info) => {
-    if (info && info.frame_count > 0) infoCache.set(key, info);
+  const p = api.fetchApi(`/nkd/timeline/probe?${q}`).then((r) => r.ok ? r.json() : null).catch(() => null).then((info) => info && info.frame_count > 0 ? info : measure(ref)).then((info) => {
+    if (info) infoCache.set(key2, info);
     return info;
-  }).catch(() => null).finally(() => infoPending.delete(key));
-  infoPending.set(key, p);
+  }).finally(() => infoPending.delete(key2));
+  infoPending.set(key2, p);
   return p;
+}
+function measure(ref) {
+  return new Promise((resolve) => {
+    const el2 = document.createElement("video");
+    const done = () => {
+      window.clearTimeout(timer);
+      const ok = el2.videoWidth > 0 && Number.isFinite(el2.duration) && el2.duration > 0;
+      resolve(ok ? {
+        fps: 0,
+        frame_count: 0,
+        duration: el2.duration,
+        width: el2.videoWidth,
+        height: el2.videoHeight
+      } : null);
+      el2.removeAttribute("src");
+      el2.load();
+    };
+    const timer = window.setTimeout(done, 1e4);
+    el2.addEventListener("loadedmetadata", done, { once: true });
+    el2.addEventListener("error", done, { once: true });
+    el2.preload = "metadata";
+    el2.muted = true;
+    el2.src = viewUrl(ref);
+  });
 }
 const cachedInfo = (ref) => infoCache.get(refKey(ref));
 const stripRefs = /* @__PURE__ */ new Set();
@@ -956,7 +1029,6 @@ class VideoPool {
     el2.muted = true;
     el2.playsInline = true;
     el2.preload = "auto";
-    el2.crossOrigin = "anonymous";
     const entry = {
       el: el2,
       good: document.createElement("canvas"),
@@ -987,11 +1059,11 @@ class VideoPool {
     return entry;
   }
   entry(ref) {
-    const key = refKey(ref);
-    let p = this.pool.get(key);
+    const key2 = refKey(ref);
+    let p = this.pool.get(key2);
     if (!p) {
       p = this.make(ref);
-      this.pool.set(key, p);
+      this.pool.set(key2, p);
     }
     return p;
   }
@@ -1088,21 +1160,21 @@ class VideoPool {
       if (!p.el.paused) p.el.pause();
     }
   }
-  drop(key) {
-    const p = this.pool.get(key);
+  drop(key2) {
+    const p = this.pool.get(key2);
     if (!p) return;
     window.clearTimeout(p.guard);
     p.el.removeAttribute("src");
     p.el.load();
-    this.pool.delete(key);
+    this.pool.delete(key2);
   }
   /** Suelta los elementos que ya no usa ningún clip — un `<video>` retenido mantiene el
    *  fichero decodificándose en memoria. */
   releaseUnused(active) {
     const keep = /* @__PURE__ */ new Set();
     for (const r of active) keep.add(refKey(r));
-    for (const key of [...this.pool.keys()]) {
-      if (!keep.has(key)) this.drop(key);
+    for (const key2 of [...this.pool.keys()]) {
+      if (!keep.has(key2)) this.drop(key2);
     }
   }
   /** Everything, on teardown. */
@@ -1146,18 +1218,17 @@ function thumbCount(duration) {
   return Math.max(6, Math.min(48, Math.ceil(duration * 2)));
 }
 function ensureThumbnails(ref, info, onFrame) {
-  const key = refKey(ref);
-  const have = thumbCache.get(key);
+  const key2 = refKey(ref);
+  const have = thumbCache.get(key2);
   if (have) return have;
-  if (thumbJobs.has(key)) return [];
+  if (thumbJobs.has(key2)) return [];
   const strip = [];
-  thumbCache.set(key, strip);
+  thumbCache.set(key2, strip);
   const job = new Promise((resolve) => {
     const el2 = document.createElement("video");
     el2.src = viewUrl(ref);
     el2.muted = true;
     el2.preload = "auto";
-    el2.crossOrigin = "anonymous";
     const duration = info.duration || 1;
     const n = thumbCount(duration);
     let i = 0;
@@ -1196,20 +1267,19 @@ function ensureThumbnails(ref, info, onFrame) {
     });
     el2.addEventListener("error", done);
     el2.addEventListener("loadeddata", grab, { once: true });
-  }).finally(() => thumbJobs.delete(key));
-  thumbJobs.set(key, job);
+  }).finally(() => thumbJobs.delete(key2));
+  thumbJobs.set(key2, job);
   return strip;
 }
 const stripFrame = (i, tiles, n) => Math.min(n - 1, Math.floor((i + 0.5) * n / tiles));
 function adoptStrip(ref, info, tiles, cols, onReady) {
-  const key = refKey(ref);
-  stripRefs.add(key);
-  if (thumbCache.has(key)) return;
-  infoCache.set(key, info);
+  const key2 = refKey(ref);
+  stripRefs.add(key2);
+  if (thumbCache.has(key2)) return;
+  infoCache.set(key2, info);
   const strip = [];
-  thumbCache.set(key, strip);
+  thumbCache.set(key2, strip);
   const img = new Image();
-  img.crossOrigin = "anonymous";
   img.onload = () => {
     const rows = Math.max(1, Math.ceil(tiles / cols));
     const tw = img.width / cols;
@@ -1261,28 +1331,28 @@ function audioContext() {
   return audioCtx;
 }
 function ensureAudio(ref, onDone) {
-  const key = refKey(ref);
-  if (audioCache.has(key)) {
+  const key2 = refKey(ref);
+  if (audioCache.has(key2)) {
     onDone();
     return;
   }
-  const flight = audioJobs.get(key);
+  const flight = audioJobs.get(key2);
   if (flight) {
     void flight.then(() => onDone());
     return;
   }
   const job = fetch(viewUrl(ref)).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error("fetch failed"))).then((buf) => audioContext().decodeAudioData(buf)).then((decoded) => {
-    audioCache.set(key, decoded);
-    peakCache.set(key, buildEnvelope(decoded));
+    audioCache.set(key2, decoded);
+    peakCache.set(key2, buildEnvelope(decoded));
     return decoded;
   }).catch(() => {
-    audioCache.set(key, null);
+    audioCache.set(key2, null);
     return null;
   }).finally(() => {
-    audioJobs.delete(key);
+    audioJobs.delete(key2);
     onDone();
   });
-  audioJobs.set(key, job);
+  audioJobs.set(key2, job);
 }
 const peaksFor = (ref) => peakCache.get(refKey(ref));
 const audioBufferFor = (ref) => audioCache.get(refKey(ref)) ?? void 0;
@@ -1447,7 +1517,7 @@ class Transport {
       if (clipEnd <= now) continue;
       const from = Math.max(a.start, now);
       const when = ctx.currentTime + (from - now) / fps;
-      const rate = a.sourceRate ? this.host.srcFpsFor(a.src) || fps : fps;
+      const rate = a.sourceRate ? this.host.srcFpsFor(a) || fps : fps;
       const offset = a.trimIn / rate + (from - a.start) / fps;
       const duration = (clipEnd - from) / fps;
       if (duration <= 0 || offset >= buf.duration) continue;
@@ -1734,11 +1804,8 @@ class TimelineEditor {
             h.right,
             toGrid(this.frameOf(d.startX + (x - d.startX) * gain)),
             this.host.getFps(),
-            (c) => this.host.srcFramesFor(c.src),
-            (c) => {
-              var _a, _b;
-              return ((_b = (_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info) == null ? void 0 : _b.fps) || this.host.getFps();
-            }
+            (c) => this.framesOf(c),
+            (c) => this.rateOf(c)
           )) {
             this.host.commit();
           }
@@ -1824,7 +1891,6 @@ class TimelineEditor {
         }
         case "edge": {
           const c = d.hit.clip;
-          const info = this.infoFor(c);
           const fps = this.host.getFps();
           const srcFps = this.rateOf(c);
           let frame = toGrid(d.hit.side === "start" ? d.origin.start + dFrames : d.origin.start + d.origin.length + dFrames);
@@ -1839,7 +1905,7 @@ class TimelineEditor {
           c.length = d.origin.length;
           c.trimIn = d.origin.trimIn;
           if (d.hit.side === "start") trimStart(c, frame, srcFps, fps);
-          else trimEnd(c, frame, (info == null ? void 0 : info.frame_count) ?? 0, srcFps, fps);
+          else trimEnd(c, frame, this.framesOf(c) ?? 0, srcFps, fps);
           if (c.length < MIN_LEN) c.length = MIN_LEN;
           break;
         }
@@ -2006,10 +2072,10 @@ class TimelineEditor {
     });
     __publicField(this, "onKey", (e) => {
       const step = e.shiftKey ? 10 : 1;
-      const key = e.key.toLowerCase();
-      const bound = (action, fallback) => key === this.host.getKey(action, fallback);
+      const key2 = e.key.toLowerCase();
+      const bound = (action, fallback) => key2 === this.host.getKey(action, fallback);
       let handled = true;
-      if (key === "m" && e.shiftKey) this.toggleMaskOverlay();
+      if (key2 === "m" && e.shiftKey) this.toggleMaskOverlay();
       else if (bound("marker", "m")) this.toggleMarkerAtPlayhead();
       else if (bound("trimHead", "q")) this.trimEdgeToPlayhead("start");
       else if (bound("trimTail", "e")) this.trimEdgeToPlayhead("end");
@@ -2018,7 +2084,7 @@ class TimelineEditor {
       else if (bound("markClip", "x")) this.markClip();
       else if (bound("blade", "w")) this.bladeAtPlayhead();
       else if (bound("zoomFit", "f")) this.zoomFit();
-      else switch (key) {
+      else switch (key2) {
         case " ":
           this.transport.toggle();
           break;
@@ -2158,9 +2224,9 @@ class TimelineEditor {
         var _a;
         return ((_a = host.sourceFor(src)) == null ? void 0 : _a.ref) ?? null;
       },
-      srcFpsFor: (src) => {
+      srcFpsFor: (c) => {
         var _a, _b;
-        return ((_b = (_a = host.sourceFor(src)) == null ? void 0 : _a.info) == null ? void 0 : _b.fps) ?? host.getFps();
+        return ((_b = (_a = host.sourceFor(c.src)) == null ? void 0 : _a.info) == null ? void 0 : _b.fps) || c.rate || host.getFps();
       }
     });
     this.transport.onChange = () => {
@@ -2914,11 +2980,15 @@ class TimelineEditor {
   }
   retightenToSources() {
     const fps = this.host.getFps();
+    if (!this.drag && settleClips(this.tl, fps, (c) => this.measured(c, true))) this.host.commit();
     const before = JSON.stringify(this.tl);
     const changed = clampClipsToSources(
       this.tl,
       fps,
-      (c) => this.framesOf(c),
+      (c) => {
+        var _a;
+        return ((_a = this.measured(c)) == null ? void 0 : _a.frames) ?? null;
+      },
       (c) => this.rateOf(c)
     );
     if (!changed || JSON.stringify(this.tl) === before) return false;
@@ -2981,12 +3051,22 @@ class TimelineEditor {
   rateOf(c) {
     var _a, _b;
     if (this.isAudioClip(c)) return this.host.getFps();
-    return ((_b = (_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info) == null ? void 0 : _b.fps) ?? this.host.getFps();
+    return ((_b = (_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info) == null ? void 0 : _b.fps) || c.rate || this.host.getFps();
   }
   /** How much material a clip has behind it, in the cadence `rateOf` reports. An audio
    *  clip is bounded by the DECODED SOUND, not by the video's frame count. */
   framesOf(c) {
-    return this.isAudioClip(c) ? this.host.audioFramesFor(c.src) : this.host.srcFramesFor(c.src);
+    var _a;
+    if (this.isAudioClip(c)) return this.host.audioFramesFor(c.src);
+    const known = this.host.srcFramesFor(c.src);
+    const info = (_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info;
+    return known ?? (info ? Math.round(info.duration * this.rateOf(c)) : null);
+  }
+  /** The same, but only when it was really measured rather than guessed at. */
+  measured(c, whole = false) {
+    if (!this.isAudioClip(c)) return this.host.measuredFor(c.src, whole);
+    const frames = this.host.audioFramesFor(c.src);
+    return frames ? { frames, rate: this.host.getFps() } : null;
   }
   toggleMaskOverlay() {
     this.maskOverlay = !this.maskOverlay;
@@ -3112,7 +3192,7 @@ class TimelineEditor {
     this.requestRender();
   }
   /** Place a freshly connected slot, following the node's import mode. */
-  addClipForSlot(src, frames, lane2 = "video", sync) {
+  addClipForSlot(src, frames, lane2 = "video", sync, guess) {
     if (slotInUse(this.tl, src)) return;
     const list = this.laneOf(lane2);
     this.pushUndo();
@@ -3125,6 +3205,9 @@ class TimelineEditor {
       start: at.start,
       trimIn: sync ? sync.trimIn : 0,
       length: Math.max(1, Math.round(sync ? sync.length : frames)),
+      // A guess is marked as one, so the real length can replace it later.
+      ...(sync ? sync.auto : guess) ? { auto: true } : {},
+      ...(guess == null ? void 0 : guess.rate) && lane2 !== "audio" ? { rate: guess.rate } : {},
       ...lane2 === "audio" ? { gain: 1 } : {}
     });
     sortClips(this.tl);
@@ -3148,10 +3231,6 @@ class TimelineEditor {
       }
     }
     return changed;
-  }
-  infoFor(c) {
-    var _a;
-    return ((_a = this.host.sourceFor(c.src)) == null ? void 0 : _a.info) ?? null;
   }
   /** Width the button row needs on one line. The status text is left out: it shrinks with
    *  an ellipsis instead, or the node would resize every time the readout changed. */
@@ -3396,7 +3475,6 @@ class TimelineEditor {
     paint(cursor, end);
   }
   drawClip(ctx, c, lane2) {
-    var _a;
     const x = this.xOf(c.start);
     const w = Math.max(2, this.xOf(c.start + c.length) - x);
     const y = this.laneTop(lane2, c.track) + 3;
@@ -3430,7 +3508,7 @@ class TimelineEditor {
           body,
           w,
           bodyH,
-          ((_a = src.info) == null ? void 0 : _a.fps) || this.host.getFps()
+          this.rateOf(c)
         );
       } else if (src.info) {
         this.drawFilmstrip(ctx, c, src.ref, src.info, x, body, w, bodyH);
@@ -3447,7 +3525,7 @@ class TimelineEditor {
             wy,
             w,
             wh,
-            src.info.fps || this.host.getFps()
+            this.rateOf(c)
           );
         }
       }
@@ -3470,7 +3548,11 @@ class TimelineEditor {
     const info = src == null ? void 0 : src.info;
     const fps = this.host.getFps();
     ctx.textBaseline = "alphabetic";
-    if (info && Math.abs(info.fps - fps) > 0.01 && w > 66) {
+    if (c.auto && w > 66) {
+      ctx.fillStyle = C.hover;
+      ctx.font = "9px system-ui, sans-serif";
+      ctx.fillText(this.ellipsise(ctx, "full length after the first run", w - 10), x + 5, y + h - 5);
+    } else if ((info == null ? void 0 : info.fps) && Math.abs(info.fps - fps) > 0.01 && w > 66) {
       ctx.fillStyle = C.hover;
       ctx.font = "9px system-ui, sans-serif";
       ctx.fillText(`${info.fps.toFixed(2)} → ${fps.toFixed(2)} fps`, x + 5, y + h - 5);
@@ -3538,7 +3620,7 @@ class TimelineEditor {
     if (!probe2) return;
     const tileW = Math.max(8, probe2.width / probe2.height * h);
     const fps = this.host.getFps();
-    const srcFps = info.fps || fps;
+    const srcFps = this.rateOf(c);
     ctx.globalAlpha = 0.95;
     for (let tx = x; tx < x + w; tx += tileW) {
       const f = c.start + (tx - x) / Math.max(1, w) * c.length;
@@ -3802,7 +3884,6 @@ class TimelineEditor {
    * cover / stretch is visible immediately instead of only after a run.
    */
   drawPreview() {
-    var _a;
     const [ow, oh] = this.host.getOutSize();
     this.preview.style.aspectRatio = `${Math.max(1, ow)} / ${Math.max(1, oh)}`;
     this.preview.style.maxWidth = `${Math.round(PREVIEW_MAX_H$1 * (Math.max(1, ow) / Math.max(1, oh)))}px`;
@@ -3832,7 +3913,7 @@ class TimelineEditor {
     for (const clip of stack) {
       const src = this.host.sourceFor(clip.src);
       if (!src) continue;
-      const srcFps = ((_a = src.info) == null ? void 0 : _a.fps) ?? this.host.getFps();
+      const srcFps = this.rateOf(clip);
       const sf = sourceFrame(clip, this.playhead, srcFps, this.host.getFps());
       const at = sf / (srcFps || 1);
       const img = this.pool.pictureAt(src.ref, at, this.transport.rate === 1);
@@ -3937,12 +4018,11 @@ class TimelineEditor {
    * the execute-time metadata push is what lifts it.
    */
   drawMaskOverlay(ctx, w, h) {
-    var _a;
     const top = this.tl.masks.filter((c) => this.playhead >= c.start && this.playhead < c.start + c.length).sort((a, b) => b.track - a.track)[0];
     if (!top) return;
     const src = this.host.sourceFor(top.src);
     if (!src) return;
-    const srcFps = ((_a = src.info) == null ? void 0 : _a.fps) ?? this.host.getFps();
+    const srcFps = this.rateOf(top);
     const at = sourceFrame(top, this.playhead, srcFps, this.host.getFps()) / (srcFps || 1);
     const img = this.pool.pictureAt(src.ref, at, this.transport.rate === 1);
     if (!img) return;
@@ -4254,6 +4334,8 @@ const CSS = `
 
 /* Project chip + its picker. Reuses .nkd-tl-btn and .nkd-tl-menu so a chip in the video
    viewer, in the popup node and in a menu all read as the same control. */
+/* Controls that need this pack's own server routes, on a server that has none. */
+.nkd-no-routes .nkd-local { display: none !important; }
 .nkd-proj-chip { gap: 5px; max-width: 190px; font: 11px system-ui, sans-serif; }
 .nkd-proj-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nkd-proj-head {
@@ -4753,6 +4835,16 @@ function onProjectChange(fn) {
   listeners$1.add(fn);
   return () => listeners$1.delete(fn);
 }
+let routes = true;
+function toast(severity, summary, detail = "") {
+  var _a, _b, _c;
+  (_c = (_b = (_a = app.extensionManager) == null ? void 0 : _a.toast) == null ? void 0 : _b.add) == null ? void 0 : _c.call(_b, { severity, summary, detail, life: 6e3 });
+}
+async function configIn(res) {
+  var _a;
+  const cfg = res.ok ? await res.json().catch(() => null) : null;
+  return ((_a = cfg == null ? void 0 : cfg.active) == null ? void 0 : _a.project) && Array.isArray(cfg.projects) && Array.isArray(cfg.categories) ? cfg : null;
+}
 function announce(cfg) {
   cache = cfg;
   for (const fn of listeners$1) {
@@ -4764,20 +4856,35 @@ function announce(cfg) {
   return cfg;
 }
 async function post(route, body) {
-  const res = await api.fetchApi(route, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  return announce(await res.json());
+  let cfg = null;
+  try {
+    cfg = await configIn(await api.fetchApi(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }));
+  } catch {
+  }
+  if (cfg) return announce(cfg);
+  toast("error", "NKD projects", "The change was not saved: the server did not accept it.");
+  return null;
 }
 function config() {
   return cache;
 }
 async function loadConfig(force = false) {
-  if (cache && !force) return cache;
+  if (cache && !force || !routes) return cache;
   if (!inflight || force) {
-    inflight = api.fetchApi("/nkd/project/config").then((r) => r.json()).then(announce).finally(() => {
+    inflight = api.fetchApi("/nkd/project/config").then(async (r) => {
+      const cfg = await configIn(r);
+      if (cfg) return announce(cfg);
+      if (r.status < 500) {
+        routes = false;
+        ensureStyles();
+        document.documentElement.classList.add("nkd-no-routes");
+      }
+      return cache;
+    }).catch(() => cache).finally(() => {
       inflight = null;
     });
   }
@@ -4807,24 +4914,40 @@ function saveVersioning() {
 function setSaveVersioning(v) {
   localStorage.setItem(LS_VERSIONING, v);
 }
-async function saveToProject(ref, prefix) {
-  const res = await api.fetchApi("/nkd/save", {
+class NoRoute extends Error {
+  constructor() {
+    super("not available on this server");
+    __publicField(this, "noRoute", true);
+  }
+}
+async function file(route, ref, prefix) {
+  const res = routes ? await api.fetchApi(route, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...ref, prefix, versioning: saveVersioning() })
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  }) : null;
+  if (!res || res.status === 404 || res.status === 405) throw new NoRoute();
+  if (!res.ok) throw new Error((await res.text()).slice(0, 200));
+  const saved = await res.json().catch(() => null);
+  if (!(saved == null ? void 0 : saved.filename)) throw new NoRoute();
+  return saved;
 }
-async function shareCopy(ref, prefix) {
-  const res = await api.fetchApi("/nkd/share", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...ref, prefix, versioning: saveVersioning() })
+const saveToProject = (ref, prefix) => file("/nkd/save", ref, prefix);
+async function downloadFile(ref, name = ref.filename) {
+  const q = new URLSearchParams({
+    filename: ref.filename,
+    subfolder: ref.subfolder ?? "",
+    type: ref.type ?? "output"
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  const res = await fetch(api.apiURL(`/view?${q}`));
+  if (!res.ok) throw new Error(`the file could not be read (${res.status})`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
 }
+const shareCopy = (ref, prefix) => file("/nkd/share", ref, prefix);
 let openMenuEl = null;
 function closeMenu() {
   window.removeEventListener("pointerdown", closeMenuOnce, true);
@@ -4919,7 +5042,7 @@ function openPicker(x, y) {
   openMenu(x, y, items);
 }
 function projectChip(parent) {
-  const btn = el$1("button", "nkd-tl-btn nkd-proj-chip", parent);
+  const btn = el$1("button", "nkd-tl-btn nkd-proj-chip nkd-local", parent);
   btn.title = "Active project and category — where renders land. Shared by every NKD node.";
   const icon = el$1("i", "pi pi-folder", btn);
   const label = el$1("span", "nkd-proj-label", btn);
@@ -4986,7 +5109,9 @@ function openManager() {
       projects: parsed,
       categories: cats.value.split("\n").map((s) => s.trim()).filter(Boolean),
       image_prefix: prefix.value.trim() || cfg.image_prefix
-    }).then(close);
+    }).then((saved) => {
+      if (saved) close();
+    });
   });
   back.addEventListener("pointerdown", (ev) => {
     if (ev.target === back) close();
@@ -5028,12 +5153,13 @@ function openPickerAt(anchor) {
   const r = anchor == null ? void 0 : anchor.getBoundingClientRect();
   const x = r ? r.left : window.innerWidth / 2 - 90;
   const y = r ? r.bottom + 6 : 80;
-  void loadConfig().then(() => openPicker(x, y));
+  void loadConfig().then((cfg) => cfg ? openPicker(x, y) : toast("info", "NKD projects", "This server does not keep NKD projects."));
 }
 function registerProjectTopbar() {
   const button2 = () => ({
     icon: "pi pi-folder",
     label: activeLabel(),
+    class: "nkd-local",
     tooltip: "Active NKD project and category — where renders land",
     onClick: (ev) => openPickerAt(ev == null ? void 0 : ev.currentTarget)
   });
@@ -5266,8 +5392,8 @@ function sourceName(node, inputName) {
     const n = queue.shift();
     if (!n || seen.has(n.id)) continue;
     seen.add(n.id);
-    const file = (n.widgets || []).find((w) => typeof w.value === "string" && MEDIA_FILE.test(w.value));
-    if (file) return stem(file.value);
+    const file2 = (n.widgets || []).find((w) => typeof w.value === "string" && MEDIA_FILE.test(w.value));
+    if (file2) return stem(file2.value);
     for (const l of linkOf(n)) queue.push(graph.getNodeById(l.origin_id));
   }
   return (direct == null ? void 0 : direct.title) || (direct == null ? void 0 : direct.type) || null;
@@ -5373,9 +5499,9 @@ function relaysUpstream(node) {
   }
   return out;
 }
-function relayMatches(key, ids) {
+function relayMatches(key2, ids) {
   if (!ids.length) return true;
-  return ids.some((id) => key === id || key.endsWith(":" + id));
+  return ids.some((id) => key2 === id || key2.endsWith(":" + id));
 }
 const SIGMA = "#d0d0d0", DB = "rgb(120,200,220)", PICK = "#4ab4ff";
 function stepAtX(feed, x, w) {
@@ -5521,6 +5647,36 @@ async function openPopout(root, title, onMoved) {
     isOpen: () => open
   };
 }
+const key = (kind) => `nkd_ref_${kind}`;
+function setActiveRef(kind, ref) {
+  try {
+    localStorage.setItem(key(kind), JSON.stringify(ref));
+  } catch {
+  }
+}
+async function activeRef(kind) {
+  let ref = null;
+  try {
+    ref = JSON.parse(localStorage.getItem(key(kind)) ?? "null");
+  } catch {
+    return null;
+  }
+  if (!(ref == null ? void 0 : ref.filename)) return null;
+  const opens = kind === "video" ? !!await measure(ref) : await new Promise((done) => {
+    const img = new Image();
+    img.onload = () => done(true);
+    img.onerror = () => done(false);
+    img.src = viewUrl(ref);
+  });
+  return opens ? ref : null;
+}
+api.addEventListener("executed", (e) => {
+  var _a, _b, _c;
+  for (const kind of ["image", "mask", "video"]) {
+    const ref = (_c = (_b = (_a = e.detail) == null ? void 0 : _a.output) == null ? void 0 : _b[`nkd_set_${kind}`]) == null ? void 0 : _c[0];
+    if (ref) setActiveRef(kind, ref);
+  }
+});
 const SOUND_ORDER = ["hover", "always", "muted"];
 const SOUND_UI = {
   hover: ["pi pi-volume-down", "Sound only while the pointer is over the viewer — click: always on"],
@@ -5581,9 +5737,9 @@ const DRAWN = {
   "pi-bookmark": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h6.5M6 9l3 3-3 3"/><rect x="11" y="4" width="11" height="16" rx="2"/><text x="16.5" y="15.5" font-size="8" text-anchor="middle" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui,sans-serif">B</text></svg>'
 };
 function drawIcon(i) {
-  const key = Array.from(i.classList).find((c) => c in DRAWN);
-  i.classList.toggle("nkd-svg-i", !!key);
-  i.innerHTML = key ? DRAWN[key] : "";
+  const key2 = Array.from(i.classList).find((c) => c in DRAWN);
+  i.classList.toggle("nkd-svg-i", !!key2);
+  i.innerHTML = key2 ? DRAWN[key2] : "";
 }
 function button(parent, icon, title, onClick) {
   const b = el("button", "nkd-tl-btn", parent);
@@ -5844,6 +6000,7 @@ class VideoViewer {
     this.stepsBtn.style.display = "none";
     this.link = el("a", "nkd-tl-btn", bar);
     this.link.title = "Save a copy — Shift+click: save the clip as you see it (compare, tags, counter)";
+    this.link.target = "_blank";
     this.link.appendChild(el("i", "pi pi-download"));
     this.link.addEventListener("click", (e) => {
       if (!e.shiftKey) return;
@@ -5856,7 +6013,7 @@ class VideoViewer {
       "pi pi-share-alt",
       "Save a copy without the workflow inside (_share), to post it",
       () => void this.shareClean()
-    );
+    ).classList.add("nkd-local");
     this.chip = projectChip(bar);
     this.labelsChip = trackedChip(bar);
     this.frameInput = el("input", "nkd-vid-frame", bar);
@@ -5877,10 +6034,10 @@ class VideoViewer {
     for (const b of Array.from(bar.children)) {
       const icon = (_a = b.querySelector("i")) == null ? void 0 : _a.className.split(" ").find((c) => c in FS_LABELS);
       if (!icon) continue;
-      const [name, key] = FS_LABELS[icon];
+      const [name, key2] = FS_LABELS[icon];
       const lbl = el("span", "nkd-vid-lbl", b);
       lbl.textContent = name;
-      if (key) el("kbd", "", lbl).textContent = key;
+      if (key2) el("kbd", "", lbl).textContent = key2;
     }
     const island = (cls, ...items) => {
       const box = el("span", `nkd-vid-island ${cls}`, bar);
@@ -5914,7 +6071,7 @@ class VideoViewer {
     this.status = el("div", "nkd-tl-status", bar);
     this.status.textContent = "no video yet";
     this.pathLine = el("div", "nkd-vid-path", this.root);
-    this.pathLine.title = "Click to copy the full path";
+    this.pathLine.title = "Click to copy";
     this.pathLine.addEventListener("click", () => {
       var _a2;
       void ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(this.pathLine.dataset.full || ""));
@@ -5980,7 +6137,7 @@ class VideoViewer {
     this.link.setAttribute("download", shown);
     const where = `${ref.type}/${ref.subfolder ? ref.subfolder + "/" : ""}${shown}`;
     this.pathLine.textContent = where;
-    this.pathLine.dataset.full = info.path || where;
+    this.pathLine.dataset.full = where;
     this.syncButtons();
     this.draw();
     this.extras.forEach((x, i) => {
@@ -6090,24 +6247,18 @@ class VideoViewer {
     this.hasRef = true;
     this.applyCompare();
   }
-  /** Fetch whatever the global reference slot currently points at. */
+  /** Show the active reference, if there is one and it still opens. */
   async loadReference() {
     if (this.wired) {
       this.showReference(this.wired);
       return;
     }
-    try {
-      const r = await api.fetchApi("/nkd/ref/get_video");
-      if (!r.ok) {
-        this.hasRef = false;
-        this.applyCompare();
-        return;
-      }
-      this.showReference(await r.json());
+    const ref = await activeRef("video");
+    if (ref) {
+      this.showReference(ref);
       return;
-    } catch {
-      this.hasRef = false;
     }
+    this.hasRef = false;
     this.applyCompare();
   }
   /** Nominate the render on screen as the reference, so the next run can be wiped
@@ -6118,23 +6269,15 @@ class VideoViewer {
     try {
       const saved = await shareCopy(this.ref);
       this.flash(`share copy: ${saved.filename}`);
-    } catch {
-      this.flash("could not write the share copy");
+    } catch (e) {
+      this.flash(`could not write the share copy: ${e.message}`.slice(0, 120));
     }
   }
   async setAsReference() {
     if (!this.ref) return;
-    try {
-      await api.fetchApi("/nkd/ref/set_video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(this.ref)
-      });
-      await this.loadReference();
-      this.flash(this.wired ? "set for other viewers (this one is wired)" : "reference set");
-    } catch {
-      this.flash("could not set reference");
-    }
+    setActiveRef("video", this.ref);
+    await this.loadReference();
+    this.flash(this.wired ? "set for other viewers (this one is wired)" : this.hasRef ? "reference set" : "this browser cannot play that render");
   }
   cycleCompare() {
     const next = COMPARE_ORDER[(COMPARE_ORDER.indexOf(this.compare) + 1) % COMPARE_ORDER.length];
@@ -6349,6 +6492,7 @@ class VideoViewer {
           counter_from: this.showCounter ? this.firstFrame : null
         })
       });
+      if (res.status === 404 || res.status === 405) throw new Error("not available on this server");
       if (!res.ok) throw new Error(await res.text());
       const item2 = await res.json();
       const link = document.createElement("a");
@@ -6923,9 +7067,9 @@ class VideoViewer {
     for (let i = 0; i < columns; i++) {
       if (thumbnailAt(this.shown, (i + 0.5) / columns * duration)) have++;
     }
-    const key = `${this.shown.filename}|${Math.round(w)}|${dpr}|${have}`;
-    if (key === this.stripKey) return this.strip;
-    this.stripKey = key;
+    const key2 = `${this.shown.filename}|${Math.round(w)}|${dpr}|${have}`;
+    if (key2 === this.stripKey) return this.strip;
+    this.stripKey = key2;
     this.strip.width = Math.max(1, Math.round(w * dpr));
     this.strip.height = Math.round(SCRUB_H * dpr);
     const sctx = this.strip.getContext("2d");
@@ -7067,10 +7211,10 @@ function applyTemplate(node, folder, name) {
   if (!prefix) return;
   prefix.value = folder;
   (_a = prefix.callback) == null ? void 0 : _a.call(prefix, folder);
-  const file = findW(node, "filename");
-  if (file) {
-    file.value = name;
-    (_b = file.callback) == null ? void 0 : _b.call(file, name);
+  const file2 = findW(node, "filename");
+  if (file2) {
+    file2.value = name;
+    (_b = file2.callback) == null ? void 0 : _b.call(file2, name);
   }
   const tpl = `${folder}/${name}`;
   const versioning = findW(node, "versioning");
@@ -7185,9 +7329,20 @@ function registerVideoViewer() {
         const adopt = (message) => {
           var _a2, _b2;
           const ref = (_a2 = message == null ? void 0 : message.nkd_video) == null ? void 0 : _a2[0];
-          const info = (_b2 = message == null ? void 0 : message.nkd_meta) == null ? void 0 : _b2[0];
-          if (!ref || !info) return;
-          viewer.setSource(ref, info);
+          const meta = (_b2 = message == null ? void 0 : message.nkd_meta) == null ? void 0 : _b2[0];
+          if (!ref || !meta) return;
+          const one = (k) => {
+            var _a3;
+            return ((_a3 = message[`nkd_${k}`]) == null ? void 0 : _a3[0]) ?? null;
+          };
+          viewer.setSource(ref, {
+            ...meta,
+            poster: one("poster"),
+            player: one("player"),
+            labeled: one("labeled"),
+            reference: one("reference"),
+            compare: [one("compare_c"), one("compare_d")]
+          });
         };
         const origExecuted = node.onExecuted;
         node.onExecuted = function(message) {
@@ -7710,6 +7865,20 @@ function makeHost(node, state, pool, audioOnly = false) {
   const srcCache = /* @__PURE__ */ new Map();
   const strips = /* @__PURE__ */ new Map();
   let reported = null;
+  const ran = /* @__PURE__ */ new Map();
+  const wiring = (src) => {
+    var _a, _b, _c;
+    const slot = (_a = node.inputs) == null ? void 0 : _a.find((i) => {
+      var _a2;
+      return i.name === src || ((_a2 = i.name) == null ? void 0 : _a2.endsWith(`.${src}`));
+    });
+    const link = (slot == null ? void 0 : slot.link) != null ? (_b = node.graph) == null ? void 0 : _b.getLink(slot.link) : null;
+    return `${link == null ? void 0 : link.origin_id}:${link == null ? void 0 : link.origin_slot}:${((_c = resolveSource(node, src)) == null ? void 0 : _c.filename) ?? ""}`;
+  };
+  const ranFor = (src) => {
+    const r = ran.get(src);
+    return r && r.key === wiring(src) ? r.info : null;
+  };
   const host = {
     getTimeline: () => state.tl,
     commit() {
@@ -7752,9 +7921,15 @@ function makeHost(node, state, pool, audioOnly = false) {
     getKey: (action, fallback) => readSetting(KEY_SETTING_BY_ACTION.get(action) ?? "", fallback),
     srcFramesFor(src) {
       var _a;
-      const info = (_a = host.sourceFor(src)) == null ? void 0 : _a.info;
-      if (info == null ? void 0 : info.frame_count) return info.frame_count;
-      return host.audioFramesFor(src);
+      return ((_a = host.measuredFor(src)) == null ? void 0 : _a.frames) ?? null;
+    },
+    measuredFor(src, whole = false) {
+      var _a;
+      const own = (_a = host.sourceFor(src)) == null ? void 0 : _a.info;
+      const kind = whole && !strips.has(src) ? slotKind(node, src) : null;
+      if (kind === "image" || kind === "mask") return null;
+      const info = (own == null ? void 0 : own.frame_count) ? own : ranFor(src);
+      return (info == null ? void 0 : info.frame_count) ? { frames: info.frame_count, rate: info.fps } : null;
     },
     /**
      * The DECODED SOUND's length in timeline frames.
@@ -7765,10 +7940,10 @@ function makeHost(node, state, pool, audioOnly = false) {
      * wrong end of its own material.
      */
     audioFramesFor(src) {
-      var _a;
+      var _a, _b, _c;
       const ref = (_a = host.sourceFor(src)) == null ? void 0 : _a.ref;
-      const buf = ref && audioBufferFor(ref);
-      return buf ? Math.round(buf.duration * host.getFps()) : null;
+      const seconds = ref && ((_b = audioBufferFor(ref)) == null ? void 0 : _b.duration) || ((_c = ranFor(src)) == null ? void 0 : _c.duration);
+      return seconds ? Math.max(1, Math.round(seconds * host.getFps())) : null;
     },
     reloadSources() {
       pool().bust();
@@ -7817,11 +7992,13 @@ function makeHost(node, state, pool, audioOnly = false) {
       return srcInfo ? [srcInfo.width, srcInfo.height] : [16, 9];
     },
     sourceFor(src) {
+      var _a;
       const strip = strips.get(src);
       if (strip) return strip;
       const hit = srcCache.get(src);
       if (hit) {
         if (!hit.info) hit.info = cachedInfo(hit.ref) ?? null;
+        if (!((_a = hit.info) == null ? void 0 : _a.fps)) hit.info = ranFor(src) ?? hit.info;
         return hit;
       }
       const kind = slotKind(node, src);
@@ -7865,7 +8042,7 @@ function makeHost(node, state, pool, audioOnly = false) {
       const first = state.tl.clips[0];
       const info = from ?? (first ? (_a = host.sourceFor(first.src)) == null ? void 0 : _a.info : null);
       if (!info) return;
-      setW("fps", Number(info.fps.toFixed(3)));
+      if (info.fps) setW("fps", Number(info.fps.toFixed(3)));
       setW("width", info.width);
       setW("height", info.height);
       node.setDirtyCanvas(true, true);
@@ -7883,6 +8060,18 @@ function makeHost(node, state, pool, audioOnly = false) {
       let changed = false;
       for (const [slot, t] of Object.entries(tensors ?? {})) {
         const isAudio = (t == null ? void 0 : t.kind) === "audio";
+        if ((t == null ? void 0 : t.kind) === "video" || isAudio) {
+          const prev2 = ran.get(slot);
+          const key2 = wiring(slot);
+          if ((prev2 == null ? void 0 : prev2.key) !== key2 || prev2.info.duration !== t.duration) changed = true;
+          ran.set(slot, { key: key2, info: {
+            fps: t.fps ?? 0,
+            frame_count: t.frame_count ?? 0,
+            duration: t.duration,
+            width: t.width ?? 0,
+            height: t.height ?? 0
+          } });
+        }
         if (!(t == null ? void 0 : t.filename) || !(isAudio || t.tiles > 0)) continue;
         const prev = strips.get(slot);
         if ((prev == null ? void 0 : prev.ref.filename) === t.filename) continue;
@@ -8092,11 +8281,12 @@ function registerTimelineNode(v) {
           const fps = host.getFps();
           for (const c of [...state.tl.clips, ...state.tl.masks]) {
             if (((_b = resolveSource(node, c.src, 6)) == null ? void 0 : _b.filename) !== origin) continue;
-            const srcFps = ((_d = (_c = host.sourceFor(c.src)) == null ? void 0 : _c.info) == null ? void 0 : _d.fps) || fps;
+            const srcFps = ((_d = (_c = host.sourceFor(c.src)) == null ? void 0 : _c.info) == null ? void 0 : _d.fps) || c.rate || fps;
             return {
               start: c.start,
               trimIn: Math.max(0, Math.round(c.trimIn * (fps / srcFps))),
-              length: c.length
+              length: c.length,
+              auto: c.auto
             };
           }
           return void 0;
@@ -8107,43 +8297,52 @@ function registerTimelineNode(v) {
           const live = /* @__PURE__ */ new Set([...videos, ...images, ...masks, ...audios]);
           host.pruneStrips(live);
           if (editor.pruneToSlots(live)) host.commit();
+          const fallback = Math.max(1, host.getFrameCount() || TENSOR_DEFAULT_FRAMES);
           for (const slot of videos) {
             if (slotInUse(state.tl, slot)) continue;
             const src = host.sourceFor(slot);
-            if (!src) continue;
             const place = (info) => {
-              if (!info) return;
+              if (!info) {
+                editor.addClipForSlot(slot, fallback, "video", void 0, { rate: host.getFps() });
+                return;
+              }
               if (state.tl.clips.length === 0 && state.tl.masks.length === 0) {
                 host.conformToFirstClip(info);
               }
               const fps = host.getFps();
+              if (!info.fps) {
+                editor.addClipForSlot(slot, info.duration * fps, "video", void 0, { rate: fps });
+                return;
+              }
               editor.addClipForSlot(
                 slot,
                 Math.round(info.frame_count * (fps / (info.fps || fps))),
                 "video"
               );
             };
-            if (src.info) place(src.info);
-            else void probe(src.ref).then(place);
+            if (!src) place(null);
+            else if (src.info) place(src.info);
+            else void probe(src.ref).then((i) => {
+              if (host.connectedSlots().videos.includes(slot)) place(i);
+            });
           }
-          const fallback = Math.max(1, host.getFrameCount() || TENSOR_DEFAULT_FRAMES);
           for (const slot of images) {
-            if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "video");
+            if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "video", void 0, {});
           }
           for (const slot of masks) {
-            if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "mask");
+            if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "mask", void 0, {});
           }
           for (const slot of audios) {
             if (slotInUse(state.tl, slot)) continue;
             const src = host.sourceFor(slot);
-            if (!src) continue;
             const place = () => {
-              const buf = audioBufferFor(src.ref);
-              const len = buf ? Math.round(buf.duration * host.getFps()) : fallback;
-              editor.addClipForSlot(slot, len, "audio", twinOf(slot));
+              const len = host.audioFramesFor(slot);
+              editor.addClipForSlot(slot, len ?? fallback, "audio", twinOf(slot), len ? void 0 : {});
             };
-            if (audioBufferFor(src.ref)) place();
-            else ensureAudio(src.ref, place);
+            if (!src || audioBufferFor(src.ref)) place();
+            else ensureAudio(src.ref, () => {
+              if (host.connectedSlots().audios.includes(slot)) place();
+            });
           }
           const refs = [...state.tl.clips, ...state.tl.masks, ...state.tl.audio].map((c) => {
             var _a2;
@@ -8172,20 +8371,31 @@ function registerTimelineNode(v) {
           });
           return r;
         };
-        const onMeta = (e) => {
-          const d = e == null ? void 0 : e.detail;
-          if (!d || String(d.node) !== String(node.id)) return;
+        const onMeta = (message) => {
+          var _a2, _b;
+          const d = (_a2 = message == null ? void 0 : message.nkd_timeline) == null ? void 0 : _a2[0];
+          if (!d) return;
+          for (const t of Object.values(d.tensors ?? {})) {
+            if ((t == null ? void 0 : t.file) !== void 0) Object.assign(t, (_b = message.nkd_files) == null ? void 0 : _b[t.file]);
+          }
           const gotStrips = host.applyStrips(d.tensors, () => {
             editor.retightenToSources();
             editor.requestRender();
           });
-          if (gotStrips) syncSlots();
+          if (gotStrips) {
+            syncSlots();
+            editor.retightenToSources();
+          }
           const gotSize = host.applyMeta(d);
           if (!gotStrips && !gotSize) return;
           if (gotSize) resizeToContent();
           editor.requestRender();
         };
-        api.addEventListener("nkd-timeline-meta", onMeta);
+        const origExecuted = node.onExecuted;
+        node.onExecuted = function(message) {
+          origExecuted == null ? void 0 : origExecuted.apply(this, arguments);
+          onMeta(message);
+        };
         const detectSourceSwaps = () => {
           for (const slot of new Set(
             [...state.tl.clips, ...state.tl.masks, ...state.tl.audio].map((c) => c.src)
@@ -8243,7 +8453,6 @@ function registerTimelineNode(v) {
           window.clearInterval(tick);
           ro.disconnect();
           widthKeeper.release();
-          api.removeEventListener("nkd-timeline-meta", onMeta);
           editor.destroy();
           origRemoved == null ? void 0 : origRemoved.apply(this, args);
         };
@@ -8271,9 +8480,11 @@ registerTrackedWidgets();
 registerProjectTopbar();
 export {
   BrushLayer,
+  activeRef,
   adjustBrush,
   alignBox,
   config,
+  downloadFile,
   ensureStyles,
   findAlign,
   guardWidgetOrder,

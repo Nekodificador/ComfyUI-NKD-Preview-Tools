@@ -31,9 +31,14 @@ def reset(cfg=None):
     return nkd_projects.save(cfg) if cfg else nkd_projects.load()
 
 
-def test_first_run_creates_a_usable_config():
+def test_reading_creates_nothing_and_opening_the_page_does():
     cfg = reset()
-    assert os.path.isfile(nkd_projects.config_path()), "the file must be written, not just returned"
+    assert not os.path.isfile(nkd_projects.config_path()), "a render left a file behind"
+    run("r1")
+    assert nkd_projects.claim_version(0, floor=3) == 3, "with no file, the folder decides"
+    assert not os.path.isfile(nkd_projects.config_path()), "claiming a version made one"
+    assert nkd_projects.ensure() == cfg
+    assert os.path.isfile(nkd_projects.config_path()), "the file must be there to edit by hand"
     assert cfg["active"]["project"] in [p["name"] for p in cfg["projects"]]
     assert cfg["active"]["category"] in cfg["categories"]
 

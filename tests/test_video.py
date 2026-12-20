@@ -45,6 +45,15 @@ def ramp(n=12, h=32, w=48, channels=3):
     return out
 
 
+def whole(ui):
+    """The payload the way the viewer reads it: the numbers of `nkd_meta`, plus every file
+    from its own top-level list. Same as `adopt` in src/video/register.ts."""
+    one = lambda k: (ui.get(f"nkd_{k}") or [None])[0]  # noqa: E731
+    return {**ui["nkd_meta"][0], "poster": one("poster"), "player": one("player"),
+            "labeled": one("labeled"), "reference": one("reference"),
+            "compare": [one("compare_c"), one("compare_d")]}
+
+
 def tone(seconds=1.0, rate=44100):
     t = torch.linspace(0, seconds, int(rate * seconds))
     wave = torch.sin(2 * torch.pi * 440 * t).unsqueeze(0).unsqueeze(0)
@@ -181,7 +190,7 @@ def test_trim_cuts_only_the_saved_file():
                              filename_prefix="t/clip", save_output=True,
                              versioning="off", numbering="none",
                              trim=J.dumps({"in": 1, "out": 3}))
-            meta = r.ui.as_dict()["nkd_meta"][0]
+            meta = whole(r.ui.as_dict())
             assert probe(r.result[1])["frames"] == 3
             assert meta["frame_count"] == 6 and meta["saved_frames"] == 3
             player = os.path.join(tmp, "t", meta["player"]["filename"])
@@ -344,7 +353,7 @@ def test_execute_gives_rgba_clips_a_transparent_preview():
                 r = node.execute(images=images, fps=24.0, format=fmt,
                                  filename_prefix=f"a/{name}", save_output=True,
                                  versioning="off", numbering="none")
-                return r, r.ui.as_dict()["nkd_meta"][0]
+                return r, whole(r.ui.as_dict())
 
             for fmt, name in (({"format": "mp4 / h264", "crf": 30.0}, "h"),
                               ({"format": "mov / prores", "profile": "hq"}, "p")):
@@ -610,7 +619,7 @@ def test_execute_names_the_file_the_way_the_widgets_say():
                     version=1, numbering="none")
                 params.update(kw)
                 r = nkd_video.NKDVideoViewer.execute(**params)
-                return r.ui.as_dict()["nkd_video"][0], r.ui.as_dict()["nkd_meta"][0]
+                return r.ui.as_dict()["nkd_video"][0], whole(r.ui.as_dict())
 
             first, meta = go()
             assert meta["version"] == 1, meta
@@ -727,9 +736,10 @@ def test_execute_wires_up_every_format():
                     filename_prefix=f"f/{key.split('/')[0].strip()}", save_output=True,
                     pingpong=False, versioning="off", version=1, numbering="none")
                 ui = r.ui.as_dict()
-                shown, meta = ui["nkd_video"][0], ui["nkd_meta"][0]
+                shown, meta = ui["nkd_video"][0], whole(ui)
                 assert meta["preview"] == FORMATS[key]["preview"], key
                 assert meta["size"] > 0, key
+                assert "path" not in meta, "the server's own folders are not the page's business"
                 # `filepath`, the second output, is always the RENDER - never the poster.
                 rendered = r.result[1]
                 assert os.path.exists(rendered), (key, rendered)
@@ -737,6 +747,10 @@ def test_execute_wires_up_every_format():
                     assert os.path.isdir(rendered), key
                     frames = [f for f in os.listdir(rendered) if not f.endswith("poster.png")]
                     assert len(frames) == 4, (key, frames)
+                    # A folder cannot be opened or downloaded: its files are what is named.
+                    assert [x["filename"] for x in ui["nkd_frames"]] == sorted(frames)
+                    assert shown == ui["nkd_frames"][0]
+                    assert os.path.isfile(os.path.join(out, shown["subfolder"], shown["filename"]))
                 else:
                     assert os.path.isfile(rendered), key
                     assert rendered.endswith("." + FORMATS[key]["ext"]), key
@@ -931,9 +945,9 @@ def test_a_wired_reference_is_encoded_once_and_pointed_at():
                     filename_prefix="ref/take", save_output=True, pingpong=False,
                     versioning="manual", version=version, numbering="none",
                     reference=ref,
-                ).ui.as_dict()["nkd_meta"][0]
+                ).ui.as_dict()
 
-            meta = go(1)
+            meta = whole(go(1))
             assert len(calls) == 2, "render + reference"           # both encoded once
             item = meta["reference"]
             assert item and item["type"] == "temp", item
@@ -941,13 +955,13 @@ def test_a_wired_reference_is_encoded_once_and_pointed_at():
             assert os.path.isfile(path), path
             assert probe(path)["frames"] == 4
 
-            same = go(2)
+            same = whole(go(2))
             assert len(calls) == 2, "re-encoded the reference for a new version"
             assert same["reference"] == item
 
             # Nothing wired: the viewer falls back to the global slot, so this must be None
             # rather than a stale item from the run before.
-            assert go(3, ref=None)["reference"] is None
+            assert whole(go(3, ref=None))["reference"] is None
         finally:
             nkd_video.encode_video = real
             folder_paths.get_output_directory = orig_out
@@ -1049,7 +1063,7 @@ def test_labeled_only_runs_continue_the_output_folders_versioning():
                 filename_prefix="lab/NKD", save_output=False, pingpong=False,
                 versioning="auto (next free)", version=1, numbering="none",
                 labels=J.dumps([["5", "steps"]]))
-            meta = r.ui.as_dict()["nkd_meta"][0]
+            meta = whole(r.ui.as_dict())
             assert meta["version"] == 22, meta["version"]
             assert meta["labeled"]["filename"] == "NKD_v022_labeled.mp4", meta["labeled"]
             assert os.path.isfile(os.path.join(out, "lab", "NKD_v022_labeled.mp4"))
@@ -1071,6 +1085,7 @@ def test_swept_values_burn_per_pass_numbers_without_a_cable():
     import json as J
 
     import nodes as comfy_nodes
+    import nkd_video
     from nkd_video import label_lines
 
     class FakeSweep:
@@ -1091,6 +1106,7 @@ def test_swept_values_burn_per_pass_numbers_without_a_cable():
 
     comfy_nodes.NODE_CLASS_MAPPINGS["_NKDTestSweep"] = FakeSweep
     comfy_nodes.NODE_CLASS_MAPPINGS["_NKDTestModel"] = FakeModelSource
+    nkd_video.VALUE_GENERATORS.add("_NKDTestSweep")
     try:
         prompt = {
             "204": {"class_type": "_NKDTestSweep",
@@ -1110,9 +1126,47 @@ def test_swept_values_burn_per_pass_numbers_without_a_cable():
         assert label_lines(J.dumps([["9", "model"]]), prompt, 0) == \
             ["LoraLoaderModelOnly · model: (linked → _NKDTestModel)"]
     finally:
+        nkd_video.VALUE_GENERATORS.discard("_NKDTestSweep")
         del comfy_nodes.NODE_CLASS_MAPPINGS["_NKDTestSweep"]
         del comfy_nodes.NODE_CLASS_MAPPINGS["_NKDTestModel"]
     print("  ok  test_swept_values_burn_per_pass_numbers_without_a_cable")
+
+
+def test_a_label_never_runs_a_node_it_does_not_know():
+    """Literals in, text out is also the shape of a file reader or a paid text model: those
+    are named, not run. A plain value node still shows its value, which needs no running."""
+    import json as J
+
+    import nodes as comfy_nodes
+    from nkd_video import label_lines
+
+    class Reader:
+        RETURN_TYPES = ("STRING",)
+        FUNCTION = "go"
+
+        def go(self, **kw):
+            raise AssertionError("an unknown node was run to make a label")
+
+    names = ["_NKDTestReader", "_NKDTestIntConstant", "_NKDTestValue"]
+    for n in names:
+        comfy_nodes.NODE_CLASS_MAPPINGS[n] = Reader
+    try:
+        def label(kind, **inputs):
+            prompt = {"1": {"class_type": kind, "inputs": inputs},
+                      "2": {"class_type": "KSampler", "inputs": {"steps": ["1", 0]}}}
+            return label_lines(J.dumps([["2", "steps"]]), prompt)[0].split(": ", 1)[1]
+
+        assert label("_NKDTestReader", path="notes.txt") == "(linked → _NKDTestReader)"
+        assert label("_NKDTestReader", path="notes.txt", lines=3) == "(linked → _NKDTestReader)"
+        assert label("_NKDTestIntConstant", number=20) == "20"
+        assert label("_NKDTestValue", value=20) == "20"
+        assert label("_NKDTestValue", value=20, control_after_generate="fixed") == "20"
+        # Not registered here at all: its one literal stands in, as it always has.
+        assert label("SomebodyElsesPrimitive", anything=7) == "7"
+    finally:
+        for n in names:
+            del comfy_nodes.NODE_CLASS_MAPPINGS[n]
+    print("  ok  test_a_label_never_runs_a_node_it_does_not_know")
 
 
 def test_burn_labels_touches_only_the_bar_and_never_the_source():
@@ -1162,7 +1216,7 @@ def test_execute_writes_a_labeled_review_copy_alongside():
                     labels=J.dumps([["5", "steps"]]))
                 params.update(kw)
                 r = node.execute(**params)
-                return r.ui.as_dict()["nkd_video"][0], r.ui.as_dict()["nkd_meta"][0]
+                return r.ui.as_dict()["nkd_video"][0], whole(r.ui.as_dict())
 
             clean, meta = go()
             assert clean["filename"] == "take.webm", clean
@@ -1252,13 +1306,13 @@ def test_project_versioning_shares_one_version_per_run():
 
             # The mask saver runs FIRST on purpose: with per-folder scans that order is
             # what used to split the version.
-            nkd_video._reset_pass_counts(None)
+            nkd_video._LOCAL_COUNTS.clear()
             m1 = go("p1", "72", matte, "mask")
             r1 = go("p1", "71", frames, "")
             assert m1["filename"] == "NKD_v001_mask.mp4", m1
             assert r1["filename"] == "NKD_v001.mp4", r1
 
-            nkd_video._reset_pass_counts(None)
+            nkd_video._LOCAL_COUNTS.clear()
             r2 = go("p2", "71", frames, "")      # same frames -> a copy, not an encode
             m2 = go("p2", "72", matte, "mask")
             assert (r2["filename"], m2["filename"]) == ("NKD_v002.mp4", "NKD_v002_mask.mp4")

@@ -24,33 +24,12 @@ from .nkd_live_preview import NKDLivePreview, NKDLivePreviewFrames  # noqa: E402
 
 
 # The workflow's active reference slots ("wireless" compare sources): one IMAGE, one MASK
-# and one VIDEO, independent of each other, each `(abs_path, item_dict)` where item_dict is
-# the {filename, subfolder, type} the /view endpoint wants. Empty until something is
-# captured; within a slot, the last NKDReferenceImage to execute wins.
-#
-# **Parked on the server singleton, NOT in module globals, and that is load-bearing.**
-# Hot-reloading a custom node (comfyui_lg_hotreload and friends do `del sys.modules[...]`
-# then re-import) builds a NEW module object with fresh globals. The node that executes
-# then writes into the new module's `_ref_video`, while the aiohttp route - registered at
-# the FIRST import and never re-registered, since the route table is closed by then - keeps
-# reading the OLD module's, which stays None forever.
-#
-# Diagnosed live rather than guessed: the reference mp4 was sitting in temp/ with a
-# timestamp newer than the render, and `/nkd/ref/get_video` still answered "not set".
-# `PromptServer.instance` outlives every reload, so both halves meet on the same dict.
+# and one VIDEO, independent of each other. The node only writes the file and names it in
+# its UI payload; WHICH one is active is the browser's to remember (src/refs.ts), so nothing
+# about one person's reference stays on the server.
 _REF_PREFIX = "NKDReferenceImage/NRI-"
 _REF_MASK_PREFIX = "NKDReferenceImage/NRM-"
 _REF_VIDEO_PREFIX = "NKDReferenceImage/NRV-"
-
-
-def _slots() -> dict:
-    """The reference slots, on an object that survives a module reload."""
-    slots = getattr(PromptServer.instance, "_nkd_ref_slots", None)
-    if slots is None:
-        slots = {}
-        PromptServer.instance._nkd_ref_slots = slots
-    return slots
-
 
 
 # ── Reference image helpers ───────────────────────────────────────────────────
@@ -109,68 +88,9 @@ def _save_reference_video(video) -> tuple[str, dict]:
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
 
-routes = PromptServer.instance.routes
-
-def _serve_slot(kind: str, label: str) -> web.Response:
-    """One slot's /view item, or 404 saying which half is missing."""
-    entry = _slots().get(kind)
-    if entry is None:
-        return web.Response(status=404, text=f"No reference {label} set")
-    path, item = entry
-    if not os.path.isfile(path):
-        return web.Response(status=404, text=f"Reference {label} file missing")
-    return web.json_response(item)
-
-
-@routes.get("/nkd/ref/get")
-async def _nkd_ref_get(request: web.Request) -> web.Response:
-    return _serve_slot("image", "image")
-
-
-@routes.get("/nkd/ref/get_mask")
-async def _nkd_ref_get_mask(request: web.Request) -> web.Response:
-    return _serve_slot("mask", "mask")
-
-
-@routes.get("/nkd/ref/get_video")
-async def _nkd_ref_get_video(request: web.Request) -> web.Response:
-    return _serve_slot("video", "video")
-
-
-@routes.post("/nkd/ref/set_video")
-async def _nkd_ref_set_video(request: web.Request) -> web.Response:
-    """Adopt an already-rendered file as the reference, by /view item.
-
-    This is what makes the compare loop usable without wiring anything: run, press "set as
-    reference" in the viewer, change a parameter, run again, wipe between them. Going
-    through a Reference node instead would mean re-queueing the graph just to nominate the
-    thing you are already looking at.
-
-    Resolution is as strict as the core's /view: the file must resolve inside one of
-    ComfyUI's own directories, so a crafted request cannot point this at the filesystem.
-    """
-    if _is_cross_site(request):
-        return web.Response(status=403, text="Cross-site requests are refused")
-    try:
-        body = await request.json()
-    except Exception:
-        return web.Response(status=400, text="Expected JSON")
-    filename = str(body.get("filename") or "")
-    subfolder = str(body.get("subfolder") or "")
-    kind = str(body.get("type") or "output")
-    if not filename or kind not in ("output", "temp", "input"):
-        return web.Response(status=400, text="Bad reference")
-
-    root = {"output": folder_paths.get_output_directory,
-            "temp": folder_paths.get_temp_directory,
-            "input": folder_paths.get_input_directory}[kind]()
-    path = os.path.abspath(os.path.join(root, subfolder, filename))
-    if not folder_paths.is_within_directory(root, path) or not os.path.isfile(path):
-        return web.Response(status=403, text="Outside the allowed directories")
-
-    _slots()["video"] = (path, {"filename": filename, "subfolder": subfolder,
-                                "type": kind})
-    return web.json_response({"ok": True})
+# A table nobody serves when the pack's own routes are off.
+routes = (PromptServer.instance.routes if nkd_projects.local_routes_enabled()
+          else web.RouteTableDef())
 
 
 # ── Projects, "open folder", "save here" ──────────────────────────────────────
@@ -179,8 +99,7 @@ def _resolve_view(body: dict) -> tuple[str, str, str, str]:
     """`(abs_path, filename, subfolder, kind)` for a /view item, or raise.
 
     The containment rule is the core's: resolve inside one of ComfyUI's own directories or
-    do not resolve at all. Same shape as `_nkd_ref_set_video` above - one helper now that
-    three routes need it.
+    do not resolve at all.
     """
     filename = os.path.basename(str(body.get("filename") or ""))     # a name, as /view does
     subfolder = str(body.get("subfolder") or "")
@@ -251,7 +170,7 @@ async def _nkd_video_view_export(request: web.Request) -> web.Response:
 
 @routes.get("/nkd/project/config")
 async def _nkd_project_config(request: web.Request) -> web.Response:
-    return web.json_response(nkd_projects.load())
+    return web.json_response(nkd_projects.ensure())
 
 
 @routes.post("/nkd/project/active")
@@ -339,8 +258,7 @@ async def _nkd_save(request: web.Request) -> web.Response:
         return web.Response(status=400, text="Bad save target")
     os.makedirs(full_folder, exist_ok=True)
     shutil.copy2(src, os.path.join(full_folder, out_name))
-    return web.json_response({"filename": out_name, "subfolder": subfolder, "type": "output",
-                              "path": os.path.join(full_folder, out_name)})
+    return web.json_response({"filename": out_name, "subfolder": subfolder, "type": "output"})
 
 
 def _project_target(body: dict, ext: str) -> tuple[str, str, str]:
@@ -392,8 +310,7 @@ async def _nkd_share(request: web.Request) -> web.Response:
     os.makedirs(full_folder, exist_ok=True)
     if os.path.abspath(dst) != os.path.abspath(src):
         nkd_video.copy_without_metadata(src, dst)
-    return web.json_response({"filename": out_name, "subfolder": subfolder, "type": "output",
-                              "path": dst})
+    return web.json_response({"filename": out_name, "subfolder": subfolder, "type": "output"})
 
 
 class NKDReferenceImage(io.ComfyNode):
@@ -436,16 +353,11 @@ class NKDReferenceImage(io.ComfyNode):
             if not (hasattr(image, "get_components") and hasattr(image, "save_to")):
                 raise ValueError(
                     "😺NKD Reference got something that is not an image, mask or video.")
-            _slots()["video"] = _save_reference_video(image)
-            return io.NodeOutput()
+            return io.NodeOutput(ui={"nkd_set_video": [_save_reference_video(image)[1]]})
         # MASK tensors are (B,H,W) → ndim 3; IMAGE tensors are (B,H,W,C) → ndim 4.
         if image.ndim == 3:
-            path, item, _W, _H = _save_reference_mask_png(image)
-            _slots()["mask"] = (path, item)
-        else:
-            path, item, _W, _H = _save_reference_png(image)
-            _slots()["image"] = (path, item)
-        return io.NodeOutput()
+            return io.NodeOutput(ui={"nkd_set_mask": [_save_reference_mask_png(image)[1]]})
+        return io.NodeOutput(ui={"nkd_set_image": [_save_reference_png(image)[1]]})
 
 
 # ── NKDPopupPreviewNode ───────────────────────────────────────────────────────
@@ -554,7 +466,8 @@ class NKDPopupPreviewNode(io.ComfyNode):
         return io.NodeOutput(
             image, ui=NKDPopupUI(ui.PreviewImage(shown, cls=cls), ref_item, mask_item,
                                  {"prefix": str(filename_prefix or ""),
-                                  "filename": str(filename or "")}))
+                                  # `name`, not `filename`: that key means a real file.
+                                  "name": str(filename or "")}))
 
 
 # ── Extension ─────────────────────────────────────────────────────────────────

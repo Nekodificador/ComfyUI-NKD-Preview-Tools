@@ -39,12 +39,28 @@ const el = <K extends keyof HTMLElementTagNameMap>(
 // below and replaces this wholesale, so the copy here is never stale relative to disk
 // unless the JSON is edited by hand - which is what the reload entry in the menu is for.
 let cache: ProjectConfig | null = null;
-let inflight: Promise<ProjectConfig> | null = null;
+let inflight: Promise<ProjectConfig | null> | null = null;
 const listeners = new Set<() => void>();
 
 export function onProjectChange(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/** Whether this server answers the pack's own routes. Asked once, by fetching the config:
+ *  a server without them is not asked again, and what needs them hides (`.nkd-local`). */
+let routes = true;
+
+function toast(severity: string, summary: string, detail = ""): void {
+  (comfyApp as any).extensionManager?.toast?.add?.({ severity, summary, detail, life: 6000 });
+}
+
+/** The config in a reply, or null for anything else. "Not found" arrives as a 404, as a
+ *  JSON error or as somebody's web page, so the shape is what counts. */
+async function configIn(res: Response): Promise<ProjectConfig | null> {
+  const cfg = res.ok ? await res.json().catch(() => null) : null;
+  return cfg?.active?.project && Array.isArray(cfg.projects) && Array.isArray(cfg.categories)
+    ? cfg : null;
 }
 
 function announce(cfg: ProjectConfig): ProjectConfig {
@@ -53,39 +69,55 @@ function announce(cfg: ProjectConfig): ProjectConfig {
   return cfg;
 }
 
-async function post(route: string, body: unknown): Promise<ProjectConfig> {
-  const res = await api.fetchApi(route, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return announce(await res.json());
+/** Null when it did not take, already said out loud. Never rejects. */
+async function post(route: string, body: unknown): Promise<ProjectConfig | null> {
+  let cfg: ProjectConfig | null = null;
+  try {
+    cfg = await configIn(await api.fetchApi(route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+  } catch { /* the server went away: same answer */ }
+  if (cfg) return announce(cfg);
+  toast("error", "NKD projects", "The change was not saved: the server did not accept it.");
+  return null;
 }
 
 export function config(): ProjectConfig | null { return cache; }
 
-export async function loadConfig(force = false): Promise<ProjectConfig> {
-  if (cache && !force) return cache;
+/** Null when there is no project system to talk to. Never rejects. */
+export async function loadConfig(force = false): Promise<ProjectConfig | null> {
+  if ((cache && !force) || !routes) return cache;
   if (!inflight || force) {
     inflight = api.fetchApi("/nkd/project/config")
-      .then((r: Response) => r.json())
-      .then(announce)
+      .then(async (r: Response) => {
+        const cfg = await configIn(r);
+        if (cfg) return announce(cfg);
+        if (r.status < 500) {          // a 5xx is a bad moment, not a missing route
+          routes = false;
+          ensureStyles();
+          document.documentElement.classList.add("nkd-no-routes");
+        }
+        return cache;
+      })
+      .catch(() => cache)              // offline: ask again next time
       .finally(() => { inflight = null; });
   }
   return inflight!;
 }
 
-export const setActive = (project?: string, category?: string): Promise<ProjectConfig> =>
+export const setActive = (project?: string, category?: string): Promise<ProjectConfig | null> =>
   post("/nkd/project/active", { project, category });
 
 // `/save`, not a POST on `/config`: a GET and a POST sharing one path share one aiohttp
 // resource, and a hot reloader that re-syncs handlers by path alone will copy one over the
 // other. See the note in nodes.py.
-export const saveConfig = (cfg: ProjectConfig): Promise<ProjectConfig> =>
+export const saveConfig = (cfg: ProjectConfig): Promise<ProjectConfig | null> =>
   post("/nkd/project/save", cfg);
 
 export const setVersion = (action: "pin" | "unpin" | "next", value?: number,
-                           project?: string): Promise<ProjectConfig> =>
+                           project?: string): Promise<ProjectConfig | null> =>
   post("/nkd/project/version", { action, value, project });
 
 /** `Contanimation · test · v013`, or a placeholder until the first fetch lands. The
@@ -124,28 +156,47 @@ export function setSaveVersioning(v: SaveVersioning): void {
   localStorage.setItem(LS_VERSIONING, v);
 }
 
-/** Copy a file into the active project's folder. Returns the new /view item. */
-export async function saveToProject(ref: FileRef, prefix?: string): Promise<FileRef & { path: string }> {
-  const res = await api.fetchApi("/nkd/save", {
+/** This server cannot do it at all, as opposed to having tried and failed. */
+class NoRoute extends Error {
+  readonly noRoute = true;
+  constructor() { super("not available on this server"); }
+}
+
+async function file(route: string, ref: FileRef, prefix?: string): Promise<FileRef> {
+  const res = routes ? await api.fetchApi(route, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...ref, prefix, versioning: saveVersioning() }),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  }) : null;
+  // The routes themselves never answer 404 or 405: that is a server without them.
+  if (!res || res.status === 404 || res.status === 405) throw new NoRoute();
+  if (!res.ok) throw new Error((await res.text()).slice(0, 200));
+  const saved = await res.json().catch(() => null);
+  if (!saved?.filename) throw new NoRoute();
+  return saved;
+}
+
+/** Copy a file into the active project's folder. Returns the new /view item. */
+export const saveToProject = (ref: FileRef, prefix?: string): Promise<FileRef> =>
+  file("/nkd/save", ref, prefix);
+
+/** Hand a file to the browser to keep. Throws when it cannot be read. */
+export async function downloadFile(ref: FileRef, name = ref.filename): Promise<void> {
+  const q = new URLSearchParams({ filename: ref.filename, subfolder: ref.subfolder ?? "",
+                                  type: ref.type ?? "output" });
+  const res = await fetch(api.apiURL(`/view?${q}`));
+  if (!res.ok) throw new Error(`the file could not be read (${res.status})`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 /** Write a copy with no workflow inside (`..._share`), for posting in public. A file already
  *  in output/ gets it alongside; a temp preview goes where Save would put it. */
-export async function shareCopy(ref: FileRef, prefix?: string): Promise<FileRef & { path: string }> {
-  const res = await api.fetchApi("/nkd/share", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...ref, prefix, versioning: saveVersioning() }),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
-}
+export const shareCopy = (ref: FileRef, prefix?: string): Promise<FileRef> =>
+  file("/nkd/share", ref, prefix);
 
 // ── The chip ────────────────────────────────────────────────────────────────
 
@@ -260,7 +311,7 @@ function openPicker(x: number, y: number): void {
  * other chip in the page changes the selection.
  */
 export function projectChip(parent: HTMLElement): { el: HTMLElement; destroy: () => void } {
-  const btn = el("button", "nkd-tl-btn nkd-proj-chip", parent);
+  const btn = el("button", "nkd-tl-btn nkd-proj-chip nkd-local", parent);
   btn.title = "Active project and category — where renders land. Shared by every NKD node.";
   const icon = el("i", "pi pi-folder", btn);
   const label = el("span", "nkd-proj-label", btn);
@@ -337,7 +388,7 @@ function openManager(): void {
       projects: parsed,
       categories: cats.value.split("\n").map((s) => s.trim()).filter(Boolean),
       image_prefix: prefix.value.trim() || cfg.image_prefix,
-    }).then(close);
+    }).then((saved) => { if (saved) close(); });   // a refused save keeps what was typed
   });
 
   // Click the backdrop to dismiss, but not a click that started inside the box.
@@ -392,7 +443,8 @@ function openPickerAt(anchor?: Element | null): void {
   const r = anchor?.getBoundingClientRect();
   const x = r ? r.left : window.innerWidth / 2 - 90;
   const y = r ? r.bottom + 6 : 80;
-  void loadConfig().then(() => openPicker(x, y));
+  void loadConfig().then((cfg) => cfg ? openPicker(x, y)
+    : toast("info", "NKD projects", "This server does not keep NKD projects."));
 }
 
 /**
@@ -413,6 +465,7 @@ export function registerProjectTopbar(): void {
   const button = () => ({
     icon: "pi pi-folder",
     label: activeLabel(),
+    class: "nkd-local",
     tooltip: "Active NKD project and category — where renders land",
     onClick: (ev?: Event) => openPickerAt(ev?.currentTarget as Element | null),
   });

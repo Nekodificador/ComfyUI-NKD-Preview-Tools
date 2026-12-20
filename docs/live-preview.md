@@ -4,6 +4,9 @@ Live previews of every sampling step, made on the server instead of the sampler'
 built-in preview: a VAE or TAE decode on the steps you choose, a playing clip for video
 models (MiniMax H3, LTX, Wan…), and the decoded sound of audio-video models.
 
+It needs your own ComfyUI: the previews are kept by the server you are connected to while it
+samples, so on a shared or hosted one nothing shows and the render itself is not affected.
+
 Put it on the model line, before the sampler. There is nothing to open: the viewers
 downstream of the sampler pick it up by themselves.
 

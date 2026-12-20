@@ -5,7 +5,7 @@
  * workflow and reaches Python untouched. The DOM widget is just a view (`serialize:false`).
  * Same pattern as the rest of the NKD ecosystem.
  */
-import { app as comfyApp, api as comfyApi } from "./comfyRuntime";
+import { app as comfyApp } from "./comfyRuntime";
 import {
   type FitMode, type ImportMode, type QuantizeMode, type Timeline,
   firstStop, parseTimeline, quantizeCount, quantizeGrid, serialiseTimeline, slotInUse,
@@ -96,9 +96,10 @@ function restoreView(node: any, tl: Timeline): void {
 }
 
 type SourceEntry = { ref: MediaRef; info: MediaInfo | null; label: string };
-/** One tensor slot's contact sheet, as pushed by `nkd-timeline-meta`. */
+/** What a run reports about one slot (`meta_ui` in nkd_timeline.py): a contact sheet for a
+ *  tensor, a WAV for a sound, only the numbers for a video. */
 type StripMeta = MediaInfo & { filename: string; subfolder: string; type: string;
-                               tiles: number; cols: number; kind?: "audio" };
+                               tiles: number; cols: number; kind?: "audio" | "video" };
 type Host = TimelineHost & {
   clearSourceCache: () => void;
   /** Store what the last run reported. True when it changed something worth redrawing. */
@@ -134,8 +135,20 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
   // those slots: walking the graph finds whatever file sits upstream, which is a wholly
   // different picture once a node has computed the mask.
   const strips = new Map<string, SourceEntry>();
-  // Filled by the "nkd-timeline-meta" push at the end of every run. See `getOutSize`.
+  // Filled by what every run reports back. See `getOutSize`.
   let reported: { width: number; height: number } | null = null;
+  // What the last run measured for each VIDEO or AUDIO slot, for a source this page could
+  // not measure itself. `key` pins it to what was connected then.
+  const ran = new Map<string, { key: string; info: MediaInfo }>();
+  const wiring = (src: string): string => {
+    const slot = node.inputs?.find((i: any) => i.name === src || i.name?.endsWith(`.${src}`));
+    const link = slot?.link != null ? node.graph?.getLink(slot.link) : null;
+    return `${link?.origin_id}:${link?.origin_slot}:${resolveSource(node, src)?.filename ?? ""}`;
+  };
+  const ranFor = (src: string): MediaInfo | null => {
+    const r = ran.get(src);
+    return r && r.key === wiring(src) ? r.info : null;
+  };
 
   const host: Host = {
     getTimeline: () => state.tl,
@@ -171,10 +184,16 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
     getKey: (action, fallback) =>
       readSetting(KEY_SETTING_BY_ACTION.get(action) ?? "", fallback),
     srcFramesFor(src: string) {
-      const info = host.sourceFor(src)?.info;
-      if (info?.frame_count) return info.frame_count;
-      // Audio has no frame count of its own: its length is its duration at timeline rate.
-      return host.audioFramesFor(src);
+      return host.measuredFor(src)?.frames ?? null;
+    },
+    measuredFor(src: string, whole = false) {
+      const own = host.sourceFor(src)?.info;
+      // An IMAGE or MASK wired to a loader is whatever that loader was told to hand out, so
+      // its file is an upper limit, not its length.
+      const kind = whole && !strips.has(src) ? slotKind(node, src) : null;
+      if (kind === "image" || kind === "mask") return null;
+      const info = own?.frame_count ? own : ranFor(src);
+      return info?.frame_count ? { frames: info.frame_count, rate: info.fps } : null;
     },
     /**
      * The DECODED SOUND's length in timeline frames.
@@ -186,8 +205,8 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
      */
     audioFramesFor(src: string) {
       const ref = host.sourceFor(src)?.ref;
-      const buf = ref && audioBufferFor(ref);
-      return buf ? Math.round(buf.duration * host.getFps()) : null;
+      const seconds = (ref && audioBufferFor(ref)?.duration) || ranFor(src)?.duration;
+      return seconds ? Math.max(1, Math.round(seconds * host.getFps())) : null;
     },
     reloadSources() {
       pool().bust();
@@ -243,6 +262,8 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
       const hit = srcCache.get(src);
       if (hit) {
         if (!hit.info) hit.info = cachedInfo(hit.ref) ?? null;
+        // Only a browser's guess, or nothing at all: a run knows better.
+        if (!hit.info?.fps) hit.info = ranFor(src) ?? hit.info;
         return hit;
       }
       // TENSOR slots only accept a file from the node they are DIRECTLY wired to.
@@ -292,7 +313,7 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
       const first = state.tl.clips[0];
       const info = from ?? (first ? host.sourceFor(first.src)?.info : null);
       if (!info) return;
-      setW("fps", Number(info.fps.toFixed(3)));
+      if (info.fps) setW("fps", Number(info.fps.toFixed(3)));
       setW("width", info.width);
       setW("height", info.height);
       node.setDirtyCanvas(true, true);
@@ -310,6 +331,14 @@ function makeHost(node: any, state: { tl: Timeline }, pool: () => VideoPool,
       let changed = false;
       for (const [slot, t] of Object.entries(tensors ?? {})) {
         const isAudio = t?.kind === "audio";
+        if (t?.kind === "video" || isAudio) {
+          const prev = ran.get(slot);
+          const key = wiring(slot);
+          if (prev?.key !== key || prev.info.duration !== t.duration) changed = true;
+          ran.set(slot, { key, info: {
+            fps: t.fps ?? 0, frame_count: t.frame_count ?? 0, duration: t.duration,
+            width: t.width ?? 0, height: t.height ?? 0 } });
+        }
         if (!t?.filename || !(isAudio || t.tiles > 0)) continue;
         const prev = strips.get(slot);
         if (prev?.ref.filename === t.filename) continue;
@@ -665,11 +694,12 @@ comfyApp.registerExtension({
           // A video clip's trimIn counts SOURCE frames; audio has no cadence of its own
           // and runs at the timeline's. A tensor twin reports the timeline rate, so the
           // ratio is 1 and this is a no-op there - which is correct.
-          const srcFps = host.sourceFor(c.src)?.info?.fps || fps;
+          const srcFps = host.sourceFor(c.src)?.info?.fps || c.rate || fps;
           return {
             start: c.start,
             trimIn: Math.max(0, Math.round(c.trimIn * (fps / srcFps))),
             length: c.length,
+            auto: c.auto,
           };
         }
         return undefined;
@@ -685,13 +715,19 @@ comfyApp.registerExtension({
         // `slotInUse` spans every lane on purpose: a video the user reinterpreted as a
         // mask has left the picture lane, and a per-lane check would add it straight back
         // as a video - undoing the reinterpretation on every refresh.
+        // A source nobody can measure yet still goes on the timeline, on this length and
+        // marked as a guess (`auto`): left out, it would be missing from the render as
+        // soon as anything else was placed.
+        const fallback = Math.max(1, host.getFrameCount() || TENSOR_DEFAULT_FRAMES);
         // Videos carry a real file, so their length is probed exactly.
         for (const slot of videos) {
           if (slotInUse(state.tl, slot)) continue;
           const src = host.sourceFor(slot);
-          if (!src) continue;
           const place = (info: MediaInfo | null) => {
-            if (!info) return;
+            if (!info) {
+              editor.addClipForSlot(slot, fallback, "video", undefined, { rate: host.getFps() });
+              return;
+            }
             // FIRST video on an untouched timeline: adopt its frame rate and size rather
             // than resampling it against an arbitrary default. Only when the timeline is
             // still empty, so it never overrides a rate the user chose.
@@ -700,33 +736,40 @@ comfyApp.registerExtension({
             }
             // The clip is measured in TIMELINE frames, not source frames.
             const fps = host.getFps();
+            if (!info.fps) {
+              editor.addClipForSlot(slot, info.duration * fps, "video", undefined, { rate: fps });
+              return;
+            }
             editor.addClipForSlot(slot,
               Math.round(info.frame_count * (fps / (info.fps || fps))), "video");
           };
-          if (src.info) place(src.info);
-          else void probe(src.ref).then(place);
+          if (!src) place(null);          // another node's VIDEO: no file to ask about
+          else if (src.info) place(src.info);
+          // Gone or replaced while the file was being read: whoever is there now asks again.
+          else void probe(src.ref).then((i) => {
+            if (host.connectedSlots().videos.includes(slot)) place(i);
+          });
         }
         // Tensor sources run 1:1 with the timeline and have no probeable length.
-        const fallback = Math.max(1, host.getFrameCount() || TENSOR_DEFAULT_FRAMES);
         for (const slot of images) {
-          if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "video");
+          if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "video", undefined, {});
         }
         for (const slot of masks) {
-          if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "mask");
+          if (!slotInUse(state.tl, slot)) editor.addClipForSlot(slot, fallback, "mask", undefined, {});
         }
         // Audio: the true length only exists once the file is decoded, and that decode is
         // the same one the waveform needs - so ask for it and place the clip when it lands.
         for (const slot of audios) {
           if (slotInUse(state.tl, slot)) continue;
           const src = host.sourceFor(slot);
-          if (!src) continue;
           const place = () => {
-            const buf = audioBufferFor(src.ref);
-            const len = buf ? Math.round(buf.duration * host.getFps()) : fallback;
-            editor.addClipForSlot(slot, len, "audio", twinOf(slot));
+            const len = host.audioFramesFor(slot);
+            editor.addClipForSlot(slot, len ?? fallback, "audio", twinOf(slot), len ? undefined : {});
           };
-          if (audioBufferFor(src.ref)) place();
-          else ensureAudio(src.ref, place);
+          if (!src || audioBufferFor(src.ref)) place();
+          else ensureAudio(src.ref, () => {
+            if (host.connectedSlots().audios.includes(slot)) place();
+          });
         }
         const refs = [...state.tl.clips, ...state.tl.masks, ...state.tl.audio]
           .map((c) => host.sourceFor(c.src)?.ref)
@@ -760,19 +803,20 @@ comfyApp.registerExtension({
       };
 
       /**
-       * What the backend actually rendered, pushed at the end of every run.
+       * What the backend actually rendered, reported with every run (a cached one too).
        *
        * This is what makes a LINKED width/height work: wire a resolution selector into
        * them and the browser has no value at all to show, because that number is produced
        * while the graph runs. One execution later the monitor knows the real aspect and
        * the preview turns vertical, or whatever the selector said.
-       *
-       * The event is broadcast to every client, so filter by node id - several timelines
-       * in one workflow would otherwise adopt each other's resolution.
        */
-      const onMeta = (e: any) => {
-        const d = e?.detail;
-        if (!d || String(d.node) !== String(node.id)) return;
+      const onMeta = (message: any) => {
+        const d = message?.nkd_timeline?.[0];
+        if (!d) return;
+        // Each slot points at its file by position in the list beside it.
+        for (const t of Object.values(d.tensors ?? {}) as any[]) {
+          if (t?.file !== undefined) Object.assign(t, message.nkd_files?.[t.file]);
+        }
         // The strips ride along on the same push and must be taken FIRST: `applyMeta`
         // short-circuits when the resolution has not moved, which is the common case.
         const gotStrips = host.applyStrips(d.tensors, () => {
@@ -781,15 +825,18 @@ comfyApp.registerExtension({
           editor.retightenToSources();
           editor.requestRender();
         });
-        // A computed AUDIO is never placed before its first run (no length to place it
-        // at); now it has a source, so give syncSlots another look.
-        if (gotStrips) syncSlots();
+        // Clips that landed on a guess take the length this run measured.
+        if (gotStrips) { syncSlots(); editor.retightenToSources(); }
         const gotSize = host.applyMeta(d);
         if (!gotStrips && !gotSize) return;
         if (gotSize) resizeToContent();   // the monitor's aspect drives the node's height
         editor.requestRender();
       };
-      comfyApi.addEventListener("nkd-timeline-meta", onMeta);
+      const origExecuted = node.onExecuted;
+      node.onExecuted = function (this: any, message: any) {
+        origExecuted?.apply(this, arguments as any);
+        onMeta(message);
+      };
 
       /**
        * Picking a different file in an upstream Load Video/Audio changes NO connection, so
@@ -872,9 +919,6 @@ comfyApp.registerExtension({
         window.clearInterval(tick);
         ro.disconnect();
         widthKeeper.release();
-        // The api emitter outlives the node; a listener holding this closure would keep
-        // the whole editor (canvases, video pool) alive for the rest of the session.
-        comfyApi.removeEventListener("nkd-timeline-meta", onMeta);
         editor.destroy();   // releases this node's video pool
         origRemoved?.apply(this, args);
       };
@@ -916,8 +960,9 @@ registerProjectTopbar();
  * tree-shakes the code away and the popup's import resolves to undefined.
  */
 export {
-  projectChip, saveToProject, shareCopy, loadConfig, config,
+  projectChip, saveToProject, shareCopy, downloadFile, loadConfig, config,
 } from "./projects";
+export { activeRef } from "./refs";
 export { ensureStyles } from "./timeline/styles";
 export { mountDomWidget } from "./domHost";
 // The popup viewer's paint mode. brush.ts is a verbatim copy of NKD Basic Tools' (its Paint node).

@@ -9,6 +9,9 @@ import {
     saveToProject, shareCopy, BrushLayer, adjustBrush, radiusFor, stepSize, findAlign, alignBox,
     guardWidgetOrder, onRelay, relayMatches, relaysUpstream, relayMediaUrl, stepText, sourceName,
 } from "./nkd_timeline.js";
+// As a namespace too: a name the bundle does not have yet is `undefined` here, while in the
+// list above it would stop this whole file from loading.
+import * as nkd from "./nkd_timeline.js";
 
 const NODE_TYPE = "NKDPopupPreviewNode";
 
@@ -46,26 +49,25 @@ function loadImageDimensions(url) {
     });
 }
 
-async function getReferenceUrl() {
-    try {
-        const r = await fetch(api.apiURL("/nkd/ref/get"));
-        if (!r.ok) return null;
-        const item = await r.json();
-        return buildViewUrl(item);
-    } catch {
-        return null;
-    }
+/** The active reference ("image" or "mask"), for a node with none wired. */
+async function getReferenceUrl(kind) {
+    const ref = await nkd.activeRef(kind);
+    return ref ? buildViewUrl(ref) : null;
 }
 
-async function getReferenceMaskUrl() {
-    try {
-        const r = await fetch(api.apiURL("/nkd/ref/get_mask"));
-        if (!r.ok) return null;
-        const item = await r.json();
-        return buildViewUrl(item);
-    } catch {
-        return null;
-    }
+/** Hand a file to the browser to keep. If it will not be read from here, open it beside the
+ *  graph: navigating to it would throw the page away. */
+function downloadItem({ filename, type, subfolder }) {
+    const open = () => {
+        const p = new URLSearchParams({ filename, type, subfolder: subfolder ?? "" });
+        const a = Object.assign(document.createElement("a"),
+            { href: api.apiURL(`/view?${p}`), download: filename, target: "_blank" });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    };
+    if (nkd.downloadFile) nkd.downloadFile({ filename, type, subfolder }).catch(open);
+    else open();
 }
 
 // ── Primary node tracking ─────────────────────────────────────────────────────
@@ -606,7 +608,7 @@ function createViewerDOM(opts = {}) {
                 <button class="nkd-pv-btn-run nkd-pv-vbtn" title="Queue this node (Shift+Q)" style="display:${onQueue ? '' : 'none'}">${ICON.run}<span class="nkd-pv-lbl">Run</span></button>
                 <button class="nkd-pv-btn-copy nkd-pv-vbtn" title="Copy image to clipboard (C)">${ICON.copy}<span class="nkd-pv-lbl">Copy</span></button>
                 <button class="nkd-pv-btn-save nkd-pv-vbtn" title="Save into the active project's folder (S)">${ICON.folder}<span class="nkd-pv-lbl">Save</span></button>
-                <span class="nkd-pv-more"><button class="nkd-pv-btn-more nkd-pv-vbtn" title="More">${ICON.more}</button><div class="nkd-pv-more-menu"><button class="nkd-pv-btn-share nkd-pv-vbtn" title="Save a copy without the workflow inside (_share), to post it" style="display:${onShare ? '' : 'none'}">${ICON.save}<span class="nkd-pv-lbl">Share copy</span></button><button class="nkd-pv-btn-dl nkd-pv-vbtn" title="Download a copy through the browser">${ICON.save}<span class="nkd-pv-lbl">Download</span></button><button class="nkd-pv-btn-load nkd-pv-vbtn" title="Send image to the target Load Image node" style="display:${onSendToLoad ? '' : 'none'}">${ICON.load}<span class="nkd-pv-lbl">To Load</span></button></div></span>
+                <span class="nkd-pv-more"><button class="nkd-pv-btn-more nkd-pv-vbtn" title="More">${ICON.more}</button><div class="nkd-pv-more-menu"><button class="nkd-pv-btn-share nkd-pv-vbtn nkd-local" title="Save a copy without the workflow inside (_share), to post it" style="display:${onShare ? '' : 'none'}">${ICON.save}<span class="nkd-pv-lbl">Share copy</span></button><button class="nkd-pv-btn-dl nkd-pv-vbtn" title="Download a copy through the browser">${ICON.save}<span class="nkd-pv-lbl">Download</span></button><button class="nkd-pv-btn-load nkd-pv-vbtn" title="Send image to the target Load Image node" style="display:${onSendToLoad ? '' : 'none'}">${ICON.load}<span class="nkd-pv-lbl">To Load</span></button></div></span>
             </div>
         </div>`;
 
@@ -1440,22 +1442,8 @@ function createViewerDOM(opts = {}) {
         oneToOne();
     });
 
-    // Download — a browser download of the file that already exists. Uses api.apiURL,
-    // which resolves correctly in every context (Desktop returns a relative /api/... path).
-    const download = () => {
-        if (!imgMeta) return;
-        const p = new URLSearchParams({
-            filename:  imgMeta.filename,
-            type:      imgMeta.type,
-            subfolder: imgMeta.subfolder ?? "",
-        });
-        const a = document.createElement("a");
-        a.href     = api.apiURL(`/view?${p}`);
-        a.download = imgMeta.filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-    };
+    // Download — a browser download of the file that already exists.
+    const download = () => { if (imgMeta) downloadItem(imgMeta); };
     root.querySelector(".nkd-pv-btn-dl").addEventListener("click", download);
     root.querySelector(".nkd-pv-btn-share").addEventListener("click", () => void onShare?.());
 
@@ -1783,8 +1771,8 @@ class PopupWin {
      *  back to the global slot, so an unwired popup behaves exactly as before. */
     async _resolveRefUrls() {
         const [ref, mask] = await Promise.all([
-            this.wiredRef  ? buildViewUrl(this.wiredRef)  : getReferenceUrl(),
-            this.wiredMask ? buildViewUrl(this.wiredMask) : getReferenceMaskUrl(),
+            this.wiredRef  ? buildViewUrl(this.wiredRef)  : getReferenceUrl("image"),
+            this.wiredMask ? buildViewUrl(this.wiredMask) : getReferenceUrl("mask"),
         ]);
         if (ref) { this._refLabel = null; return [ref, mask]; }
         // No explicit reference anywhere: A/B against the render before this one, so
@@ -2410,12 +2398,7 @@ function _noImageToast() {
 function downloadImage(popup) {
     popup?.ensureCurrent();
     if (!popup?.currentMeta) return _noImageToast();
-    const { filename, type, subfolder } = popup.currentMeta;
-    const p = new URLSearchParams({ filename, type, subfolder: subfolder ?? "" });
-    const a = document.createElement("a");
-    a.href     = api.apiURL(`/view?${p}`);
-    a.download = filename;
-    a.click();
+    downloadItem(popup.currentMeta);
 }
 
 /**
@@ -2448,10 +2431,11 @@ async function saveImage(popup, node, share = false) {
         }
         if (n === items.length) app.extensionManager?.toast?.add?.({
             severity: "success", life: 4000,
-            summary: share ? `${n} share copies saved (no workflow inside)` : `${n} images saved`,
+            summary: share ? `${n} share copies saved (no workflow inside)`
+                : shown?.downloaded ? `${n} images downloaded` : `${n} images saved`,
             detail: shown ? `${shown.subfolder ? shown.subfolder + "/" : ""}` : "",
         });
-        if (!share && shown) { popup.savedRef = shown; popup._notifyImage(); }
+        if (!share && shown && !shown.downloaded) { popup.savedRef = shown; popup._notifyImage(); }
         return shown;
     }
     // share: a copy with no workflow inside, next to the saved file if there is one
@@ -2460,11 +2444,12 @@ async function saveImage(popup, node, share = false) {
     try {
         const saved = await _saveOne(popup, node, share, ref, popup?.index ?? 0);
         app.extensionManager?.toast?.add?.({
-            severity: "success", summary: share ? "Share copy saved (no workflow inside)" : "Saved",
+            severity: "success",
+            summary: share ? "Share copy saved (no workflow inside)" : saved.downloaded ? "Downloaded" : "Saved",
             detail: `${saved.subfolder ? saved.subfolder + "/" : ""}${saved.filename}`,
             life: 4000,
         });
-        if (share) return saved;
+        if (share || saved.downloaded) return saved;
         popup.savedRef = saved;
         popup._notifyImage();
         return saved;
@@ -2490,9 +2475,9 @@ async function _saveOne(popup, node, share, ref, i) {
     const run  = names?.[i] || names?.[0];
     const wv   = (n) => node?.widgets?.find((w) => w.name === n)?.value;
     const fv   = (n, k) => (node?.inputs?.find((i) => i.name === n)?.link != null && run)
-        ? run[k] : wv(n);
+        ? run[k] ?? run[n] : wv(n);
     const pfx  = String(fv("filename_prefix", "prefix") || "").trim();
-    const name = String(fv("filename", "filename") || "").trim();
+    const name = String(fv("filename", "name") || "").trim();
     // Node fields win over the global project prefix; empty falls back to it. Same
     // folder/name join as the video viewer's `_resolve_prefix`.
     let base = pfx || (cfg ? cfg.image_prefix : undefined);
@@ -2505,7 +2490,16 @@ async function _saveOne(popup, node, share, ref, i) {
             prefix = window.comfyAPI?.utils?.applyTextReplacements?.(app, prefix) ?? prefix;
         } catch { /* older frontends: the token just stays literal */ }
     }
-    return (share ? shareCopy : saveToProject)(ref, prefix);
+    if (share) return shareCopy(ref, prefix);
+    try {
+        return await saveToProject(ref, prefix);
+    } catch (err) {
+        if (!err?.noRoute) throw err;
+    }
+    // No project folder to file it in: keep it the one way left, rather than not at all.
+    const file = `${(name || "NKD").replace(/[%\\/:*?"<>|]+/g, "_")}_${ref.filename}`;
+    await nkd.downloadFile(ref, file);
+    return { filename: file, downloaded: true };
 }
 
 /** The node's TITLE is the naming field, same rule as the video viewer's `%node%`. The
@@ -2584,7 +2578,7 @@ function buildNodePanel(node) {
     _btn(tools, "pi-save", "Save into the active project's folder",
          () => void saveImage(pop(), node));
     _btn(tools, "pi-share-alt", "Save a copy without the workflow inside (_share), to post it",
-         () => void saveImage(pop(), node, true));
+         () => void saveImage(pop(), node, true)).classList.add("nkd-local");
     const star = _btn(tools, "pi-star", "Set as the primary preview",
                       () => { setPrimary(isPrimary(node.id) ? null : node.id);
                               node.graph?.setDirtyCanvas(true, true); });
